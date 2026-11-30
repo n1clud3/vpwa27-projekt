@@ -43,31 +43,31 @@ const router = useRouter();
 const route = useRoute('/chat/[id]');
 const channels = useChannelsStore();
 
- interface ApiMessage {
-    id: number;
-    content: string;
-    createdAt: string;
-    sender: { id: number; nickName: string; name: string };
-    mentionedUserIds: number[];
-  }
+interface ApiMessage {
+  id: number;
+  content: string;
+  createdAt: string;
+  sender: { id: number; nickName: string; name: string };
+  mentionedUserIds: number[];
+}
 
-  interface MessageData {
-    id: number;
-    username: string;
-    content: string;
-    timestamp: string;
-    mentionsMe: boolean;
-  }
+interface MessageData {
+  id: number;
+  username: string;
+  content: string;
+  timestamp: string;
+  mentionsMe: boolean;
+}
 
-  function toMessageData(m: ApiMessage): MessageData {
-    return {
-      id: m.id,
-      username: m.sender.name,
-      content: m.content,
-      timestamp: m.createdAt,
-      mentionsMe: auth.user !== null && m.mentionedUserIds.includes(auth.user.id),
-    };
-  }
+function toMessageData(m: ApiMessage): MessageData {
+  return {
+    id: m.id,
+    username: m.sender.name,
+    content: m.content,
+    timestamp: m.createdAt,
+    mentionsMe: auth.user !== null && m.mentionedUserIds.includes(auth.user.id),
+  };
+}
 
 const PAGE_SIZE = 30;
 
@@ -77,16 +77,20 @@ const channelMeta = computed(() => channels.byId(channelId.value));
 const messages = ref<MessageData[]>([]); // oldest -> newest
 const scroller = ref<HTMLElement | null>(null);
 
+// Bumped on every chat switch, so responses that belong to a previous visit are dropped.
+let generation = 0;
+
 // Reset when switching chats
 watch(
   () => route.params.id,
   () => {
+    generation++;
     messages.value = [];
   },
 );
 
-
 async function onLoad(index: number, done: (stop?: boolean) => void) {
+  const gen = generation;
   const id = channelId.value;
   const oldest = messages.value[0]?.id;
   const query =
@@ -96,7 +100,7 @@ async function onLoad(index: number, done: (stop?: boolean) => void) {
     const res = await api<{ data: { messages: ApiMessage[]; hasMore: boolean } }>(
       `/channels/${id}/messages${query}`,
     );
-    if (id !== channelId.value) return; // the user switched channel while we were loading
+    if (gen !== generation) return; // the user switched chat while we were loading
 
     messages.value.unshift(...res.data.messages.map(toMessageData)); // prepend older messages
 
@@ -108,12 +112,17 @@ async function onLoad(index: number, done: (stop?: boolean) => void) {
 
     done(!res.data.hasMore); // stop once we've reached the start of the history
   } catch (e) {
-    done(true);
+    if (gen !== generation) return;
     if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+      done(true);
       $q.notify({ type: 'negative', message: 'You cannot open this channel' });
       await router.push('/chat');
     } else {
+      // Transient failure: wait a moment, then let the infinite scroll try again
       $q.notify({ type: 'negative', message: errorMessage(e) });
+      setTimeout(() => {
+        if (gen === generation) done();
+      }, 3000);
     }
   }
 }
@@ -145,7 +154,6 @@ async function sendMessage(content: string) {
 function onCommand(name: string) {
   $q.notify({ type: 'info', message: `/${name} is not implemented yet` });
 }
-
 </script>
 
 <style lang="css" scoped>
