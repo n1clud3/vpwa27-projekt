@@ -71,6 +71,15 @@ export const useChannelsStore = defineStore('channels', () => {
     await api(`/channels/${channelId}/revoke`, { method: 'POST', body: { nickName } });
   }
 
+  /** votes is null when the admin kicked (instant ban) */
+  async function kick(channelId: number, nickName: string) {
+    const res = await api<{ data: { banned: boolean; votes: number | null; needed: number } }>(
+      `/channels/${channelId}/kick`,
+      { method: 'POST', body: { nickName } },
+    );
+    return res.data;
+  }
+
   function $reset() {
     list.value = [];
     invites.value = [];
@@ -84,6 +93,7 @@ export const useChannelsStore = defineStore('channels', () => {
     join,
     invite,
     revoke,
+    kick,
     leave,
     remove,
     respondToInvite,

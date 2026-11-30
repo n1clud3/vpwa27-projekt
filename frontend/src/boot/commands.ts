@@ -18,10 +18,10 @@ export default defineBoot(({ router }) => {
   }
 
   /** Shared handler for commands that take exactly one nickName inside a channel. */
-  function nickCommand(
+  function nickCommand<T>(
     name: string,
-    action: (channelId: number, nickName: string) => Promise<void>,
-    success: (nickName: string) => string,
+    action: (channelId: number, nickName: string) => Promise<T>,
+    success: (nickName: string, result: T) => string,
   ) {
     return (args: string[]) => {
       const channelId = currentChannelId();
@@ -40,7 +40,7 @@ export default defineBoot(({ router }) => {
       }
 
       void action(channelId, nickName)
-        .then(() => $q.notify({ type: 'positive', message: success(nickName) }))
+        .then((result) => $q.notify({ type: 'positive', message: success(nickName, result) }))
         .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
     };
   }
@@ -93,6 +93,20 @@ export default defineBoot(({ router }) => {
         'revoke',
         (channelId, nickName) => channels.revoke(channelId, nickName),
         (nickName) => `Removed ${nickName} from the channel.`,
+      ),
+    },
+    {
+      name: 'kick',
+      availableOutOfChannel: false,
+      description: 'Kick a user (admin: permanent ban)',
+      params: [{ name: 'nick_name', mandatory: true }],
+      callback: nickCommand(
+        'kick',
+        (channelId, nickName) => channels.kick(channelId, nickName),
+        (nickName, { banned, votes, needed }) =>
+          banned
+            ? `${nickName} is now banned from this channel.`
+            : `Kicked ${nickName} (${votes}/${needed} kicks to a ban).`,
       ),
     },
     {
