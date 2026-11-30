@@ -27,6 +27,8 @@ export interface ApiDefinition {
       acceptInvite: typeof routes['channels.channels.accept_invite']
       declineInvite: typeof routes['channels.channels.decline_invite']
       join: typeof routes['channels.channels.join']
+      invite: typeof routes['channels.channels.invite']
+      revoke: typeof routes['channels.channels.revoke']
     }
     messages: {
       index: typeof routes['channels.messages.index']

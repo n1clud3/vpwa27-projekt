@@ -17,6 +17,8 @@ export type ScannedRoutes = {
     'channels.messages.index': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'channels.messages.store': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'channels.channels.join': { paramsTuple?: []; params?: {} }
+    'channels.channels.invite': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'channels.channels.revoke': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }
   GET: {
     'profile.profile.show': { paramsTuple?: []; params?: {} }
@@ -37,6 +39,8 @@ export type ScannedRoutes = {
     'channels.channels.decline_invite': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'channels.messages.store': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
     'channels.channels.join': { paramsTuple?: []; params?: {} }
+    'channels.channels.invite': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
+    'channels.channels.revoke': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }
   }
   DELETE: {
     'channels.channels.destroy': { paramsTuple: [ParamValue]; params: {'id': ParamValue} }

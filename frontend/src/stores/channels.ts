@@ -63,6 +63,14 @@ export const useChannelsStore = defineStore('channels', () => {
     return res.data;
   }
 
+  async function invite(channelId: number, nickName: string) {
+    await api(`/channels/${channelId}/invites`, { method: 'POST', body: { nickName } });
+  }
+
+  async function revoke(channelId: number, nickName: string) {
+    await api(`/channels/${channelId}/revoke`, { method: 'POST', body: { nickName } });
+  }
+
   function $reset() {
     list.value = [];
     invites.value = [];
@@ -74,6 +82,8 @@ export const useChannelsStore = defineStore('channels', () => {
     fetch,
     create,
     join,
+    invite,
+    revoke,
     leave,
     remove,
     respondToInvite,

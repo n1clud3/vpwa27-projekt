@@ -86,6 +86,18 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"channels"],[0,"join"]],
     types: placeholder as Registry['channels.channels.join']['types'],
   },
+  'channels.channels.invite': {
+    methods: ["POST"],
+    pattern: '/api/v1/channels/:id/invites',
+    tokens: [[0,"api"],[0,"v1"],[0,"channels"],[1,"id"],[0,"invites"]],
+    types: placeholder as Registry['channels.channels.invite']['types'],
+  },
+  'channels.channels.revoke': {
+    methods: ["POST"],
+    pattern: '/api/v1/channels/:id/revoke',
+    tokens: [[0,"api"],[0,"v1"],[0,"channels"],[1,"id"],[0,"revoke"]],
+    types: placeholder as Registry['channels.channels.revoke']['types'],
+  },
 } as const satisfies Record<string, AdonisEndpoint>
 
 export { routes }

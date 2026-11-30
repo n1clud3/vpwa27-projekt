@@ -5,7 +5,21 @@ import Channel from '#models/channel'
 import ChannelMember from '#models/channel_member'
 import Invite from '#models/invite'
 import Ban from '#models/ban'
-import { createChannelValidator, joinChannelValidator } from '#validators/channel'
+import Kick from '#models/kick'
+import User from '#models/user'
+import {
+  channelUserValidator,
+  createChannelValidator,
+  joinChannelValidator,
+} from '#validators/channel'
+
+function findUserByNick(nickName: string) {
+  return User.query().whereRaw('lower(nick_name) = ?', [nickName.toLowerCase()]).first()
+}
+
+function isMember(channelId: number, userId: number) {
+  return ChannelMember.query().where('channel_id', channelId).where('user_id', userId).first()
+}
 
 function toDto(channel: Channel, userId: number) {
   return {
@@ -175,5 +189,111 @@ export default class ChannelsController {
 
     await ChannelMember.create({ channelId: channel.id, userId: user.id })
     return serialize(toDto(channel, user.id))
+  }
+
+  async invite({ auth, params, request, response }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const { nickName } = await request.validateUsing(channelUserValidator)
+    const channel = await Channel.findOrFail(params.id)
+
+    if (!(await isMember(channel.id, user.id))) {
+      return response.forbidden({ errors: [{ message: 'You are not a member of this channel' }] })
+    }
+    const isAdmin = channel.adminId === user.id
+    if (channel.isPrivate && !isAdmin) {
+      return response.forbidden({
+        errors: [{ message: 'Only the channel admin can invite to a private channel' }],
+      })
+    }
+
+    const target = await findUserByNick(nickName)
+    if (!target) {
+      return response.notFound({ errors: [{ message: `User ${nickName} does not exist` }] })
+    }
+    if (await isMember(channel.id, target.id)) {
+      return response.conflict({
+        errors: [{ message: `${target.nickName} is already a member of this channel` }],
+      })
+    }
+
+    const ban = await Ban.query()
+      .where('channel_id', channel.id)
+      .where('banned_user_id', target.id)
+      .first()
+    if (ban && !isAdmin) {
+      return response.forbidden({
+        errors: [{ message: `${target.nickName} is banned from this channel` }],
+      })
+    }
+
+    await db.transaction(async (trx) => {
+      // an admin invite lifts the ban and resets the kick votes
+      if (ban) {
+        ban.useTransaction(trx)
+        await ban.delete()
+        await Kick.query({ client: trx })
+          .where('channel_id', channel.id)
+          .where('kicked_user_id', target.id)
+          .delete()
+      }
+      // one invite row per (channel, user): reopen an old one if it exists
+      await Invite.updateOrCreate(
+        { channelId: channel.id, invitedUserId: target.id },
+        { invitedBy: user.id, status: 'pending' },
+        { client: trx }
+      )
+    })
+
+    return response.noContent()
+  }
+
+  async revoke({ auth, params, request, response }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const { nickName } = await request.validateUsing(channelUserValidator)
+    const channel = await Channel.findOrFail(params.id)
+
+    if (!channel.isPrivate) {
+      return response.badRequest({
+        errors: [{ message: '/revoke works only in private channels' }],
+      })
+    }
+    if (channel.adminId !== user.id) {
+      return response.forbidden({
+        errors: [{ message: 'Only the channel admin can revoke access' }],
+      })
+    }
+
+    const target = await findUserByNick(nickName)
+    if (!target) {
+      return response.notFound({ errors: [{ message: `User ${nickName} does not exist` }] })
+    }
+    if (target.id === user.id) {
+      return response.badRequest({ errors: [{ message: 'You cannot revoke yourself' }] })
+    }
+
+    const membership = await isMember(channel.id, target.id)
+    const pendingInvite = await Invite.query()
+      .where('channel_id', channel.id)
+      .where('invited_user_id', target.id)
+      .where('status', 'pending')
+      .first()
+    if (!membership && !pendingInvite) {
+      return response.notFound({
+        errors: [{ message: `${target.nickName} is not a member of this channel` }],
+      })
+    }
+
+    await db.transaction(async (trx) => {
+      if (membership) {
+        membership.useTransaction(trx)
+        await membership.delete()
+      }
+      if (pendingInvite) {
+        pendingInvite.useTransaction(trx)
+        await pendingInvite.delete()
+      }
+    })
+
+    return response.noContent()
   }
 }

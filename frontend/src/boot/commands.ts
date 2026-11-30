@@ -10,6 +10,41 @@ export default defineBoot(({ router }) => {
   const channels = useChannelsStore();
   const $q = useQuasar();
 
+  /** Id of the channel currently open, or null outside of a channel. */
+  function currentChannelId(): number | null {
+    const params = router.currentRoute.value.params as { id?: string };
+    const id = Number(params.id);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
+  /** Shared handler for commands that take exactly one nickName inside a channel. */
+  function nickCommand(
+    name: string,
+    action: (channelId: number, nickName: string) => Promise<void>,
+    success: (nickName: string) => string,
+  ) {
+    return (args: string[]) => {
+      const channelId = currentChannelId();
+      if (channelId === null) {
+        $q.notify(`/${name}: open a channel first.`);
+        return;
+      }
+      if (args.length > 1) {
+        $q.notify(`/${name}: the amount of parameters exceeds possible input.`);
+        return;
+      }
+      const nickName = args[0];
+      if (!nickName) {
+        $q.notify(`/${name}: nick_name is required.`);
+        return;
+      }
+
+      void action(channelId, nickName)
+        .then(() => $q.notify({ type: 'positive', message: success(nickName) }))
+        .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
+    };
+  }
+
   const cmds: Command[] = [
     {
       name: 'join',
@@ -37,6 +72,28 @@ export default defineBoot(({ router }) => {
           .then((channel) => router.push(`/chat/${channel.id}`))
           .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
       },
+    },
+    {
+      name: 'invite',
+      availableOutOfChannel: false,
+      description: 'Invite a user to this channel',
+      params: [{ name: 'nick_name', mandatory: true }],
+      callback: nickCommand(
+        'invite',
+        (channelId, nickName) => channels.invite(channelId, nickName),
+        (nickName) => `Invited ${nickName}.`,
+      ),
+    },
+    {
+      name: 'revoke',
+      availableOutOfChannel: false,
+      description: 'Remove a user from this private channel',
+      params: [{ name: 'nick_name', mandatory: true }],
+      callback: nickCommand(
+        'revoke',
+        (channelId, nickName) => channels.revoke(channelId, nickName),
+        (nickName) => `Removed ${nickName} from the channel.`,
+      ),
     },
   ];
 

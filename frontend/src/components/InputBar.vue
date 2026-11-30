@@ -60,8 +60,11 @@
 
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, computed, ref } from 'vue';
+import { useQuasar } from 'quasar';
 import { useCommandsStore } from '@/stores/commands';
 import Message from './Message.vue';
+
+const $q = useQuasar();
 
 const IS_TYPING_DEMO = false;
 const showTypingModal = ref(false);
@@ -107,9 +110,14 @@ function submit() {
   if (!value) return;
 
   if (value.startsWith('/')) {
-    const [name, ...args] = value.slice(1).split(/\s+/);
-    // emit('command', name!.toLowerCase(), args);
-    commands.byName[name!]!.callback(args);
+    const [name = '', ...args] = value.slice(1).split(/\s+/);
+    // emit('command', name.toLowerCase(), args);
+    const command = commands.byName[name];
+    if (!command) {
+      $q.notify({ type: 'negative', message: `Unknown command: /${name}` });
+      return; // keep the text so the user can fix the typo
+    }
+    command.callback(args);
   } else {
     emit('send', value);
   }
