@@ -85,11 +85,11 @@ export default class ChannelsController {
 
   async leave({ auth, params, response }: HttpContext) {
     const user = auth.getUserOrFail()
-    const membership = await ChannelMember.query()
-      .where('channel_id', params.id)
-      .where('user_id', user.id)
-      .firstOrFail()
     const channel = await Channel.findOrFail(params.id)
+    const membership = await isMember(channel.id, user.id)
+    if (!membership) {
+      return response.notFound({ errors: [{ message: 'You are not a member of this channel' }] })
+    }
 
     if (channel.adminId === user.id) await channel.delete()
     else await membership.delete()

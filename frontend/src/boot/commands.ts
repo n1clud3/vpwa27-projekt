@@ -144,6 +144,47 @@ export default defineBoot(({ router }) => {
         });
       },
     },
+    {
+      name: 'cancel',
+      availableOutOfChannel: false,
+      description: 'Leave this channel (admin: deletes it)',
+      params: [],
+      callback: (args) => {
+        const channelId = currentChannelId();
+        if (channelId === null) {
+          $q.notify('/cancel: open a channel first.');
+          return;
+        }
+        if (args.length > 0) {
+          $q.notify('/cancel: the amount of parameters exceeds possible input.');
+          return;
+        }
+
+        const channel = channels.byId(channelId);
+        const label = channel ? `#${channel.name}` : 'this channel';
+        const isAdmin = channel?.isAdmin ?? false;
+
+        $q.dialog({
+          title: isAdmin ? `Delete ${label}?` : `Leave ${label}?`,
+          message: isAdmin
+            ? 'You are the admin, so leaving deletes the channel for everyone.'
+            : 'You can rejoin later unless the channel is private.',
+          cancel: true,
+          persistent: true,
+        }).onOk(() => {
+          void channels
+            .leave(channelId)
+            .then(async () => {
+              await router.push('/chat');
+              $q.notify({
+                type: 'positive',
+                message: isAdmin ? `Channel ${label} closed.` : `Left ${label}.`,
+              });
+            })
+            .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
+        });
+      },
+    },
   ];
 
   for (const cmd of cmds) commands.add(cmd);
