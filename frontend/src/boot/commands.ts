@@ -95,6 +95,41 @@ export default defineBoot(({ router }) => {
         (nickName) => `Removed ${nickName} from the channel.`,
       ),
     },
+    {
+      name: 'quit',
+      availableOutOfChannel: false,
+      description: 'Close this channel (admin only)',
+      params: [],
+      callback: (args) => {
+        const channelId = currentChannelId();
+        if (channelId === null) {
+          $q.notify('/quit: open a channel first.');
+          return;
+        }
+        if (args.length > 0) {
+          $q.notify('/quit: the amount of parameters exceeds possible input.');
+          return;
+        }
+
+        // the backend enforces this too; checking here just gives a faster answer
+        const channel = channels.byId(channelId);
+        if (channel && !channel.isAdmin) {
+          $q.notify({ type: 'negative', message: 'Only the channel admin can close it.' });
+          return;
+        }
+        const label = channel ? `#${channel.name}` : 'this channel';
+
+        $q.dialog({ title: `Delete ${label}?`, cancel: true, persistent: true }).onOk(() => {
+          void channels
+            .remove(channelId)
+            .then(async () => {
+              await router.push('/chat');
+              $q.notify({ type: 'positive', message: `Channel ${label} closed.` });
+            })
+            .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
+        });
+      },
+    },
   ];
 
   for (const cmd of cmds) commands.add(cmd);
