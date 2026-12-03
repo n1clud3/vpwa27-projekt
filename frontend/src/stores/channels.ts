@@ -80,6 +80,18 @@ export const useChannelsStore = defineStore('channels', () => {
     return res.data;
   }
 
+  /** Adds an invite that arrived over the socket (replaces an older one to the same channel). */
+  function receiveInvite(invite: ChannelInvite) {
+    invites.value = invites.value.filter((i) => i.channel.id !== invite.channel.id);
+    invites.value.unshift(invite);
+  }
+
+  /** Drops a channel (and any invite to it) locally, after the server said we lost access. */
+  function forget(id: number) {
+    list.value = list.value.filter((c) => c.id !== id);
+    invites.value = invites.value.filter((i) => i.channel.id !== id);
+  }
+
   function $reset() {
     list.value = [];
     invites.value = [];
@@ -98,6 +110,8 @@ export const useChannelsStore = defineStore('channels', () => {
     remove,
     respondToInvite,
     byId,
+    receiveInvite,
+    forget,
     $reset,
   };
 });

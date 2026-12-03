@@ -1,19 +1,46 @@
 <template>
   <q-page padding class="page">
-    <div class="text-subtitle2 text-grey-7">Recent notifications</div>
-    <q-list>
+    <div class="row items-center q-mb-sm">
+      <div class="text-subtitle2 text-grey-7">Recent notifications</div>
+      <q-space />
+      <q-btn
+        v-if="notifications.list.length > 0"
+        flat
+        dense
+        size="sm"
+        icon="delete_sweep"
+        label="Clear"
+        @click="notifications.clear()"
+      />
+    </div>
+
+    <div v-if="notifications.list.length === 0" class="text-grey-6 q-mt-lg text-center">
+      No notifications yet.
+    </div>
+
+    <q-list v-else separator>
       <q-item
-        v-for="[id, notification] of notifications.list.entries()"
-        :key="id"
-        :to="`/chat/${notification.channelId}`"
-        clickable
-        v-ripple
+        v-for="n in notifications.list"
+        :key="n.id"
+        :clickable="canOpen(n)"
+        v-ripple="canOpen(n)"
+        :class="{ 'bg-amber-1': n.mentionsMe, unread: newIds.has(n.id) }"
+        @click="open(n)"
       >
+        <q-item-section avatar>
+          <q-icon :name="icon(n).name" :color="icon(n).color" />
+        </q-item-section>
+
         <q-item-section>
-          <div class="text-subtitle2 text-grey-8">
-            From @{{ notification.fromUser }} in #{{ channels.byId(testNotif!.channelId)?.name }}
-          </div>
-          <div>{{ notification.content }}</div>
+          <q-item-label class="text-subtitle2 text-grey-8">
+            <template v-if="n.kind === 'message'">From @{{ n.fromUser }} in </template>
+            #{{ n.channelName }}
+          </q-item-label>
+          <q-item-label class="content">{{ n.content }}</q-item-label>
+        </q-item-section>
+
+        <q-item-section side top>
+          <q-item-label caption>{{ formatTime(n.timestamp) }}</q-item-label>
         </q-item-section>
       </q-item>
     </q-list>
@@ -21,33 +48,51 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted } from 'vue';
+import { useRouter } from 'vue-router';
+import { date } from 'quasar';
 import { useChannelsStore } from '@/stores/channels';
 import { useNotificationsStore } from '@/stores/notifications';
-import { useQuasar } from 'quasar';
-import { useRouter } from 'vue-router';
+import type { Notification } from '@/types/notifications';
 
-const $q = useQuasar();
 const router = useRouter();
 const channels = useChannelsStore();
 const notifications = useNotificationsStore();
 
-console.table(channels.list);
+// Opening the page counts as seeing them (clears the badge on the bell).
+// The ids that were unread are remembered first, so they stay bold while the page is open.
+const newIds = new Set(notifications.list.filter((n) => !n.read).map((n) => n.id));
+onMounted(() => notifications.markAllRead());
 
-const testNotif = notifications.list[0];
-$q.notify({
-  message: `New message in #${channels.byId(testNotif!.channelId)?.name}`,
-  caption: `@${testNotif?.fromUser}: ${testNotif?.content}`,
-  icon: 'chat',
-  color: 'primary',
-  actions: [
-    {
-      label: 'Open',
-      color: 'white',
-      handler: () => {
-        void router.push(`/chat/${testNotif!.channelId}`);
-      },
-    },
-    { icon: 'close', color: 'white' },
-  ],
-});
+function icon(n: Notification) {
+  if (n.kind === 'removed') return { name: 'block', color: 'negative' };
+  if (n.kind === 'invite') return { name: 'mail', color: 'teal' };
+  if (n.mentionsMe) return { name: 'alternate_email', color: 'amber-9' };
+  return { name: 'chat', color: 'primary' };
+}
+
+/** Only messages in channels we are still a member of can be opened. */
+function canOpen(n: Notification) {
+  return n.kind === 'message' && channels.byId(n.channelId) !== undefined;
+}
+
+function open(n: Notification) {
+  if (canOpen(n)) void router.push(`/chat/${n.channelId}`);
+}
+
+function formatTime(iso: string) {
+  const d = new Date(iso);
+  const today = date.formatDate(new Date(), 'YYYY-MM-DD') === date.formatDate(d, 'YYYY-MM-DD');
+  return date.formatDate(d, today ? 'HH:mm' : 'D.M. HH:mm');
+}
 </script>
+
+<style lang="scss" scoped>
+.content {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.unread .text-subtitle2 {
+  font-weight: 700;
+}
+</style>

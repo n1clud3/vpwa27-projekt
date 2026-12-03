@@ -12,6 +12,13 @@ import {
   createChannelValidator,
   joinChannelValidator,
 } from '#validators/channel'
+import {
+  closeChannelRoom,
+  emitToChannel,
+  emitToUser,
+  joinChannelRoom,
+  leaveChannelRoom,
+} from '#services/ws'
 
 /** Kicks from different members needed to ban a user from a public channel. */
 const KICKS_TO_BAN = 3
@@ -22,6 +29,31 @@ function findUserByNick(nickName: string) {
 
 function isMember(channelId: number, userId: number) {
   return ChannelMember.query().where('channel_id', channelId).where('user_id', userId).first()
+}
+
+/** Tells everyone in the channel that its member list changed, so they reload it. */
+function membersChanged(channelId: number) {
+  emitToChannel(channelId, 'members:changed', { channelId })
+}
+
+type RemovalReason = 'kicked' | 'banned' | 'revoked' | 'deleted'
+
+/** Tells one user they lost access to a channel, and why (shown as a notification). */
+function channelRemovedFor(userId: number, channel: Channel, reason: RemovalReason) {
+  emitToUser(userId, 'channel:removed', { channelId: channel.id, name: channel.name, reason })
+}
+
+/**
+ * Tells every member the channel was deleted. Sent before the room is closed;
+ * byUserId lets the admin who deleted it skip the notification.
+ */
+function channelDeleted(channel: Channel, byUserId: number) {
+  emitToChannel(channel.id, 'channel:removed', {
+    channelId: channel.id,
+    name: channel.name,
+    reason: 'deleted' satisfies RemovalReason,
+    byUserId,
+  })
 }
 
 function toDto(channel: Channel, userId: number) {
@@ -66,6 +98,32 @@ export default class ChannelsController {
     })
   }
 
+  /** GET /channels/:id/members (members only; the admin first, then by nickname) */
+  async members({ auth, params, response, serialize }: HttpContext) {
+    const user = auth.getUserOrFail()
+    const channel = await Channel.findOrFail(params.id)
+    if (!(await isMember(channel.id, user.id))) {
+      return response.forbidden({ errors: [{ message: 'You are not a member of this channel' }] })
+    }
+
+    const members = await User.query()
+      .whereIn('id', db.from('channel_members').select('user_id').where('channel_id', channel.id))
+      .orderBy('nick_name')
+
+    // wrapped in an object: serialize() puts only objects under { data: ... }, arrays are sent bare
+    return serialize({
+      members: members
+        .map((m) => ({
+          id: m.id,
+          nickName: m.nickName,
+          name: `${m.firstName} ${m.lastName}`,
+          status: m.status,
+          isAdmin: m.id === channel.adminId,
+        }))
+        .sort((a, b) => Number(b.isAdmin) - Number(a.isAdmin)),
+    })
+  }
+
   async create({ auth, request, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
     const { name, isPrivate } = await request.validateUsing(createChannelValidator)
@@ -79,6 +137,7 @@ export default class ChannelsController {
       return c
     })
 
+    joinChannelRoom(user.id, channel.id)
     await channel.refresh()
     return serialize(toDto(channel, user.id))
   }
@@ -91,8 +150,15 @@ export default class ChannelsController {
       return response.notFound({ errors: [{ message: 'You are not a member of this channel' }] })
     }
 
-    if (channel.adminId === user.id) await channel.delete()
-    else await membership.delete()
+    if (channel.adminId === user.id) {
+      await channel.delete()
+      channelDeleted(channel, user.id)
+      closeChannelRoom(channel.id)
+    } else {
+      await membership.delete()
+      leaveChannelRoom(user.id, channel.id)
+      membersChanged(channel.id)
+    }
 
     return response.noContent()
   }
@@ -105,6 +171,8 @@ export default class ChannelsController {
       return response.forbidden({ errors: [{ message: 'Only the channel admin can delete it' }] })
     }
     await channel.delete()
+    channelDeleted(channel, user.id)
+    closeChannelRoom(channel.id)
     return response.noContent()
   }
 
@@ -134,6 +202,8 @@ export default class ChannelsController {
         { client: trx }
       )
     })
+    joinChannelRoom(user.id, invite.channelId)
+    membersChanged(invite.channelId)
     return response.noContent()
   }
 
@@ -165,6 +235,7 @@ export default class ChannelsController {
         await ChannelMember.create({ channelId: c.id, userId: user.id }, { client: trx })
         return c
       })
+      joinChannelRoom(user.id, created.id)
       await created.refresh()
       return response.status(201).send(await serialize(toDto(created, user.id)))
     }
@@ -191,6 +262,8 @@ export default class ChannelsController {
     }
 
     await ChannelMember.create({ channelId: channel.id, userId: user.id })
+    joinChannelRoom(user.id, channel.id)
+    membersChanged(channel.id)
     return serialize(toDto(channel, user.id))
   }
 
@@ -229,7 +302,7 @@ export default class ChannelsController {
       })
     }
 
-    await db.transaction(async (trx) => {
+    const invite = await db.transaction(async (trx) => {
       // an admin invite lifts the ban and resets the kick votes
       if (ban) {
         ban.useTransaction(trx)
@@ -240,11 +313,18 @@ export default class ChannelsController {
           .delete()
       }
       // one invite row per (channel, user): reopen an old one if it exists
-      await Invite.updateOrCreate(
+      return Invite.updateOrCreate(
         { channelId: channel.id, invitedUserId: target.id },
         { invitedBy: user.id, status: 'pending' },
         { client: trx }
       )
+    })
+
+    // live: the invited user sees the invite (same shape as in index) without reloading
+    emitToUser(target.id, 'invite:new', {
+      id: invite.id,
+      channel: toDto(channel, target.id),
+      invitedBy: user.nickName,
     })
 
     return response.noContent()
@@ -297,6 +377,9 @@ export default class ChannelsController {
       }
     })
 
+    leaveChannelRoom(target.id, channel.id)
+    channelRemovedFor(target.id, channel, 'revoked')
+    membersChanged(channel.id)
     return response.noContent()
   }
 
@@ -395,6 +478,9 @@ export default class ChannelsController {
         errors: [{ message: `You have already kicked ${target.nickName} from this channel` }],
       })
     }
+    leaveChannelRoom(target.id, channel.id) // every successful kick removes the target
+    channelRemovedFor(target.id, channel, result.banned ? 'banned' : 'kicked')
+    membersChanged(channel.id)
     return serialize({ banned: result.banned, votes: result.votes, needed: KICKS_TO_BAN })
   }
 }

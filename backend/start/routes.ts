@@ -48,6 +48,7 @@ router
         router.post('/:id/invites', [controllers.Channels, 'invite'])
         router.post('/:id/revoke', [controllers.Channels, 'revoke'])
         router.post('/:id/kick', [controllers.Channels, 'kick'])
+        router.get('/:id/members', [controllers.Channels, 'members'])
       })
       .prefix('channels')
       .as('channels')

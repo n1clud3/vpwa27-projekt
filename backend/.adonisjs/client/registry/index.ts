@@ -104,6 +104,12 @@ const routes = {
     tokens: [[0,"api"],[0,"v1"],[0,"channels"],[1,"id"],[0,"kick"]],
     types: placeholder as Registry['channels.channels.kick']['types'],
   },
+  'channels.channels.members': {
+    methods: ["GET","HEAD"],
+    pattern: '/api/v1/channels/:id/members',
+    tokens: [[0,"api"],[0,"v1"],[0,"channels"],[1,"id"],[0,"members"]],
+    types: placeholder as Registry['channels.channels.members']['types'],
+  },
 } as const satisfies Record<string, AdonisEndpoint>
 
 export { routes }

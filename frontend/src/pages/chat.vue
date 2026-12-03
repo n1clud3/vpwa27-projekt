@@ -5,7 +5,11 @@
         <q-btn dense flat round icon="groups" @click="toggleChannelDrawer" />
         <q-toolbar-title> Hejju </q-toolbar-title>
 
-        <q-btn dense flat round icon="notifications" :to="`/chat/notifications`" />
+        <q-btn dense flat round icon="notifications" :to="`/chat/notifications`">
+          <q-badge v-if="notifications.unreadCount > 0" color="red" floating rounded>
+            {{ notifications.unreadCount }}
+          </q-badge>
+        </q-btn>
 
         <!-- Profile Dropdown -->
         <q-btn flat round dense class="q-ml-sm">
@@ -86,8 +90,8 @@
     </q-drawer>
 
     <!-- Right Drawer: Chat Users Component -->
-    <q-drawer v-model="userDrawerOpen" side="right" bordered :width="240">
-      <user-list :status="userStatus" :nickname="nickname" />
+    <q-drawer v-model="ui.membersPanelOpen" side="right" bordered :width="240">
+      <user-list :status="userStatus" />
     </q-drawer>
 
     <q-page-container>
@@ -102,15 +106,20 @@ import UserList from '@/components/UserList.vue';
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
+import { useUiStore } from '@/stores/ui';
+import { useNotificationsStore } from '@/stores/notifications';
+
+const notifications = useNotificationsStore();
 
 const channelDrawerOpen = ref(false);
 const toggleChannelDrawer = () => {
   channelDrawerOpen.value = !channelDrawerOpen.value;
 };
 
-const userDrawerOpen = ref(false);
+// in a store (not a local ref) so the /list command can open it too
+const ui = useUiStore();
 const toggleUserDrawer = () => {
-  userDrawerOpen.value = !userDrawerOpen.value;
+  ui.membersPanelOpen = !ui.membersPanelOpen;
 };
 
 const router = useRouter();

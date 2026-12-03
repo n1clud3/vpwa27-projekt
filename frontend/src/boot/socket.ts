@@ -1,0 +1,105 @@
+import { defineBoot } from '#q-app';
+import { watch } from 'vue';
+import { AppVisibility, Notify } from 'quasar';
+import { useAuthStore } from '@/stores/auth';
+import { useChannelsStore, type ChannelInvite } from '@/stores/channels';
+import { useNotificationsStore } from '@/stores/notifications';
+import { connectSocket, disconnectSocket, socket } from '@/api/socket';
+
+type RemovalReason = 'kicked' | 'banned' | 'revoked' | 'deleted';
+
+interface ChannelRemoved {
+  channelId: number;
+  name: string;
+  reason: RemovalReason;
+  byUserId?: number; // only for 'deleted': the admin who deleted it
+}
+
+/** Same shape as MessagesController's toDto on the backend. */
+interface NewMessage {
+  id: number;
+  channelId: number;
+  content: string;
+  sender: { id: number; nickName: string; name: string };
+  mentionedUserIds: number[];
+}
+
+const REASON_TEXT: Record<RemovalReason, (name: string) => string> = {
+  kicked: (name) => `You were kicked from #${name}`,
+  banned: (name) => `You were banned from #${name}`,
+  revoked: (name) => `Your access to #${name} was revoked`,
+  deleted: (name) => `#${name} was deleted by its admin`,
+};
+
+export default defineBoot(({ router }) => {
+  const auth = useAuthStore();
+  const channels = useChannelsStore();
+  const notifications = useNotificationsStore();
+
+  function openChannelId(): number | null {
+    const id = Number((router.currentRoute.value.params as { id?: string }).id);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
+  // Keeps the socket in sync with the login state: connected while logged in, closed after logout.
+  watch(
+    () => auth.token,
+    (token) => {
+      if (token) connectSocket(token);
+      else disconnectSocket();
+    },
+    { immediate: true }, // also runs once at startup, for a token saved from an earlier visit
+  );
+
+  // We lost access to a channel (kick / ban / revoke / deleted): drop it, leave it if open, say why.
+  socket.on('channel:removed', (event: ChannelRemoved) => {
+    if (event.byUserId !== undefined && event.byUserId === auth.user?.id) return; // we deleted it ourselves
+
+    channels.forget(event.channelId);
+    if (openChannelId() === event.channelId) void router.push('/chat');
+
+    const text = REASON_TEXT[event.reason](event.name);
+    Notify.create({ type: 'warning', message: text });
+    notifications.add({
+      kind: 'removed',
+      channelId: event.channelId,
+      channelName: event.name,
+      fromUser: null,
+      content: text,
+      mentionsMe: false,
+    });
+  });
+
+  // Someone invited us: show the invite in the channel list right away, pop up and log it.
+  socket.on('invite:new', (invite: ChannelInvite) => {
+    channels.receiveInvite(invite);
+
+    const text = `@${invite.invitedBy} invited you to #${invite.channel.name}`;
+    Notify.create({ type: 'info', message: text });
+    notifications.add({
+      kind: 'invite',
+      channelId: invite.channel.id,
+      channelName: invite.channel.name,
+      fromUser: invite.invitedBy,
+      content: text,
+      mentionsMe: false,
+    });
+  });
+
+  // New message: goes into the notification history, unless we are looking at it right now
+  // (that channel is open and the app is visible) or we sent it ourselves.
+  socket.on('message:new', (m: NewMessage) => {
+    const me = auth.user?.id;
+    if (me === undefined || m.sender.id === me) return;
+    if (openChannelId() === m.channelId && AppVisibility.appVisible) return;
+
+    notifications.add({
+      kind: 'message',
+      channelId: m.channelId,
+      channelName: channels.byId(m.channelId)?.name ?? `channel ${m.channelId}`,
+      fromUser: m.sender.nickName,
+      content: m.content,
+      mentionsMe: m.mentionedUserIds.includes(me),
+    });
+  });
+});

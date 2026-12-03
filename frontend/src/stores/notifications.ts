@@ -1,16 +1,78 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { Notification } from '@/types/notifications';
+import { useAuthStore } from '@/stores/auth';
 
+const MAX_ENTRIES = 100;
+const PREVIEW_LENGTH = 140; // "part of the message"
+
+/**
+ * Notification history. Kept in localStorage per user, so it survives a reload;
+ * it lives only in this browser (not on the server).
+ * Entries are added by boot/socket.ts when socket events arrive.
+ */
 export const useNotificationsStore = defineStore('notifications', () => {
-  const list = ref<Notification[]>([]);
+  const auth = useAuthStore();
+  const list = ref<Notification[]>([]); // newest first
 
-  function add(notif: Notification) {
-    list.value.push(notif);
+  const unreadCount = computed(() => list.value.filter((n) => !n.read).length);
+
+  const storageKey = (userId: number) => `hejju_notifications_${userId}`;
+
+  // load the logged-in user's history (and empty it on logout / user switch)
+  watch(
+    () => auth.user?.id,
+    (userId) => {
+      list.value = [];
+      if (userId === undefined) return;
+      try {
+        const saved = localStorage.getItem(storageKey(userId));
+        if (saved) list.value = JSON.parse(saved) as Notification[];
+      } catch {
+        // unreadable storage: start with an empty history
+      }
+    },
+    { immediate: true },
+  );
+
+  // save after every change
+  watch(
+    list,
+    (value) => {
+      const userId = auth.user?.id;
+      if (userId === undefined) return;
+      try {
+        localStorage.setItem(storageKey(userId), JSON.stringify(value));
+      } catch {
+        // storage full or blocked: keep it in memory only
+      }
+    },
+    { deep: true },
+  );
+
+  function add(entry: Omit<Notification, 'id' | 'read' | 'timestamp'>) {
+    const content =
+      entry.content.length > PREVIEW_LENGTH
+        ? `${entry.content.slice(0, PREVIEW_LENGTH)}…`
+        : entry.content;
+
+    list.value.unshift({
+      ...entry,
+      content,
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: new Date().toISOString(),
+      read: false,
+    });
+    if (list.value.length > MAX_ENTRIES) list.value.length = MAX_ENTRIES;
   }
 
-  return {
-    list,
-    add,
-  };
+  function markAllRead() {
+    for (const n of list.value) n.read = true;
+  }
+
+  function clear() {
+    list.value = [];
+  }
+
+  return { list, unreadCount, add, markAllRead, clear };
 });

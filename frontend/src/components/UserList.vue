@@ -1,25 +1,42 @@
 <template>
   <q-scroll-area class="fit">
     <div class="q-pa-md">
-      <div class="text-subtitle2 text-grey-7 text-uppercase q-mb-sm">Members</div>
+      <div class="text-subtitle2 text-grey-7 text-uppercase q-mb-sm">
+        Members<span v-if="channelId !== null"> ({{ members.length }})</span>
+      </div>
 
-      <q-list>
-        <!-- Current User Item -->
-        <q-item clickable v-ripple>
-          <q-item-section avatar min-width="40px">
+      <div v-if="channelId === null" class="text-caption text-grey-6">
+        Open a channel to see its members.
+      </div>
+
+      <q-list v-else>
+        <q-item v-for="member in members" :key="member.id">
+          <q-item-section avatar>
             <q-avatar size="36px" color="grey-3" text-color="grey-8">
               <q-icon name="person_outline" />
-              <!-- Dynamic Status Indicator Badge -->
-              <q-badge floating rounded :color="statusBadgeColor" style="top: 24px; right: -2px" />
+              <q-badge
+                floating
+                rounded
+                :color="statusColor(statusOf(member))"
+                style="top: 24px; right: -2px"
+              />
             </q-avatar>
           </q-item-section>
 
           <q-item-section>
             <q-item-label class="text-weight-medium">
-              {{ authStore.username || 'User' }}
-              <span class="text-caption text-grey-6">(You)</span>
+              {{ member.name }}
+              <span v-if="member.id === authStore.user?.id" class="text-caption text-grey-6">
+                (You)
+              </span>
             </q-item-label>
-            <q-item-label caption> @{{ nickname }} </q-item-label>
+            <q-item-label caption>@{{ member.nickName }}</q-item-label>
+          </q-item-section>
+
+          <q-item-section v-if="member.isAdmin" side>
+            <q-icon name="star" color="amber" size="xs">
+              <q-tooltip>Channel admin</q-tooltip>
+            </q-icon>
           </q-item-section>
         </q-item>
       </q-list>
@@ -28,27 +45,77 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useAuthStore } from '../stores/auth';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { api } from '@/api/client';
+import { socket } from '@/api/socket';
+import { useAuthStore } from '@/stores/auth';
 
 type UserStatus = 'online' | 'dnd' | 'offline';
 
-const props = defineProps<{
+interface Member {
+  id: number;
+  nickName: string;
+  name: string;
   status: UserStatus;
-  nickname: string;
+  isAdmin: boolean;
+}
+
+const props = defineProps<{
+  status: UserStatus; // the logged-in user's own status, picked in the header of chat.vue
 }>();
 
 const authStore = useAuthStore();
+const route = useRoute();
+const members = ref<Member[]>([]);
 
-// Compute badge color based on status prop
-const statusBadgeColor = computed(() => {
-  switch (props.status) {
-    case 'online':
-      return 'positive'; // Green
-    case 'dnd':
-      return 'negative'; // Red
-    case 'offline':
-      return 'grey-5'; // Grey
-  }
+/** Id of the open channel, or null on /chat (no channel open). */
+const channelId = computed(() => {
+  const id = Number((route.params as { id?: string }).id);
+  return Number.isInteger(id) && id > 0 ? id : null;
 });
+
+// Bumped on every load, so an older response can't overwrite a newer one
+let generation = 0;
+
+async function loadMembers() {
+  const gen = ++generation;
+  const id = channelId.value;
+  if (id === null) {
+    members.value = [];
+    return;
+  }
+  try {
+    const res = await api<{ data: { members: Member[] } }>(`/channels/${id}/members`);
+    if (gen === generation) members.value = res.data.members;
+  } catch {
+    if (gen === generation) members.value = []; // e.g. not a member (anymore)
+  }
+}
+
+// reload when switching channels (and once at start)
+watch(channelId, loadMembers, { immediate: true });
+
+// live: the backend sends this after join / leave / invite accept / revoke / kick
+function onMembersChanged(payload: { channelId: number }) {
+  if (payload.channelId === channelId.value) void loadMembers();
+}
+onMounted(() => socket.on('members:changed', onMembersChanged));
+onBeforeUnmount(() => socket.off('members:changed', onMembersChanged));
+
+/** Own status comes from the dropdown (not saved on the server yet); others from the server. */
+function statusOf(member: Member): UserStatus {
+  return member.id === authStore.user?.id ? props.status : member.status;
+}
+
+function statusColor(status: UserStatus) {
+  switch (status) {
+    case 'online':
+      return 'positive'; // green
+    case 'dnd':
+      return 'negative'; // red
+    case 'offline':
+      return 'grey-5';
+  }
+}
 </script>

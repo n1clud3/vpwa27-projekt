@@ -1,12 +1,14 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
 import { DateTime } from 'luxon'
+import Ban from '#models/ban'
 import Channel from '#models/channel'
 import ChannelMember from '#models/channel_member'
 import Mention from '#models/mention'
 import Message from '#models/message'
 import User from '#models/user'
 import { sendMessageValidator } from '#validators/message'
+import { emitToChannel } from '#services/ws'
 
 const DEFAULT_LIMIT = 30
 const MAX_LIMIT = 100
@@ -64,8 +66,19 @@ export default class MessagesController {
     const channel = await Channel.findOrFail(params.id)
 
     if (!(await isMember(channel.id, user.id))) {
+      // say why, so the frontend can show it (e.g. after a kick, when reopening the channel)
+      const banned = await Ban.query()
+        .where('channel_id', channel.id)
+        .where('banned_user_id', user.id)
+        .first()
       return response.forbidden({
-        errors: [{ message: 'You are not a member of this channel' }],
+        errors: [
+          {
+            message: banned
+              ? `You are banned from #${channel.name}`
+              : `You are not a member of #${channel.name}`,
+          },
+        ],
       })
     }
 
@@ -131,7 +144,12 @@ export default class MessagesController {
       return created
     })
 
+    const dto = toDto(message, user, mentionedUserIds)
+
+    // after the commit: push the message to every member who is online (the sender's other tabs too)
+    emitToChannel(channel.id, 'message:new', dto)
+
     response.status(201)
-    return serialize(toDto(message, user, mentionedUserIds))
+    return serialize(dto)
   }
 }

@@ -1,14 +1,15 @@
 import { defineBoot } from '#q-app';
 import { useCommandsStore } from '@/stores/commands';
 import { useChannelsStore } from '@/stores/channels';
+import { useUiStore } from '@/stores/ui';
 import { errorMessage } from '@/api/client';
 import type { Command } from '@/types/commands';
-import { useQuasar } from 'quasar';
+import { Notify, Dialog } from 'quasar';
 
 export default defineBoot(({ router }) => {
   const commands = useCommandsStore();
   const channels = useChannelsStore();
-  const $q = useQuasar();
+  const ui = useUiStore();
 
   /** Id of the channel currently open, or null outside of a channel. */
   function currentChannelId(): number | null {
@@ -26,22 +27,23 @@ export default defineBoot(({ router }) => {
     return (args: string[]) => {
       const channelId = currentChannelId();
       if (channelId === null) {
-        $q.notify(`/${name}: open a channel first.`);
+        Notify.create(`/${name}: open a channel first.`);
         return;
       }
       if (args.length > 1) {
-        $q.notify(`/${name}: the amount of parameters exceeds possible input.`);
+        Notify.create(`/${name}: the amount of parameters exceeds possible input.`);
         return;
       }
-      const nickName = args[0];
+      // accept both "nick" and "@nick" (people type @ out of habit; nicknames can't contain it)
+      const nickName = args[0]?.replace(/^@/, '');
       if (!nickName) {
-        $q.notify(`/${name}: nick_name is required.`);
+        Notify.create(`/${name}: nick_name is required.`);
         return;
       }
 
       void action(channelId, nickName)
-        .then((result) => $q.notify({ type: 'positive', message: success(nickName, result) }))
-        .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
+        .then((result) => Notify.create({ type: 'positive', message: success(nickName, result) }))
+        .catch((e: unknown) => Notify.create({ type: 'negative', message: errorMessage(e) }));
     };
   }
 
@@ -56,13 +58,13 @@ export default defineBoot(({ router }) => {
       ],
       callback: (args) => {
         if (args.length > 2) {
-          $q.notify('/join: the amount of parameters exceeds possible input.');
+          Notify.create('/join: the amount of parameters exceeds possible input.');
           return;
         }
 
         const name = args[0];
         if (!name) {
-          $q.notify('/join: channel_name is required.');
+          Notify.create('/join: channel_name is required.');
           return;
         }
         const isPrivate = args[1] === 'private';
@@ -70,7 +72,7 @@ export default defineBoot(({ router }) => {
         void channels
           .join(name, isPrivate)
           .then((channel) => router.push(`/chat/${channel.id}`))
-          .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
+          .catch((e: unknown) => Notify.create({ type: 'negative', message: errorMessage(e) }));
       },
     },
     {
@@ -110,6 +112,24 @@ export default defineBoot(({ router }) => {
       ),
     },
     {
+      name: 'list',
+      availableOutOfChannel: false,
+      description: 'Show the members of this channel',
+      params: [],
+      callback: (args) => {
+        if (currentChannelId() === null) {
+          Notify.create('/list: open a channel first.');
+          return;
+        }
+        if (args.length > 0) {
+          Notify.create('/list: the amount of parameters exceeds possible input.');
+          return;
+        }
+        // UserList.vue in that drawer loads the members and keeps them live
+        ui.membersPanelOpen = true;
+      },
+    },
+    {
       name: 'quit',
       availableOutOfChannel: false,
       description: 'Close this channel (admin only)',
@@ -117,30 +137,30 @@ export default defineBoot(({ router }) => {
       callback: (args) => {
         const channelId = currentChannelId();
         if (channelId === null) {
-          $q.notify('/quit: open a channel first.');
+          Notify.create('/quit: open a channel first.');
           return;
         }
         if (args.length > 0) {
-          $q.notify('/quit: the amount of parameters exceeds possible input.');
+          Notify.create('/quit: the amount of parameters exceeds possible input.');
           return;
         }
 
         // the backend enforces this too; checking here just gives a faster answer
         const channel = channels.byId(channelId);
         if (channel && !channel.isAdmin) {
-          $q.notify({ type: 'negative', message: 'Only the channel admin can close it.' });
+          Notify.create({ type: 'negative', message: 'Only the channel admin can close it.' });
           return;
         }
         const label = channel ? `#${channel.name}` : 'this channel';
 
-        $q.dialog({ title: `Delete ${label}?`, cancel: true, persistent: true }).onOk(() => {
+        Dialog.create({ title: `Delete ${label}?`, cancel: true, persistent: true }).onOk(() => {
           void channels
             .remove(channelId)
             .then(async () => {
               await router.push('/chat');
-              $q.notify({ type: 'positive', message: `Channel ${label} closed.` });
+              Notify.create({ type: 'positive', message: `Channel ${label} closed.` });
             })
-            .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
+            .catch((e: unknown) => Notify.create({ type: 'negative', message: errorMessage(e) }));
         });
       },
     },
@@ -152,11 +172,11 @@ export default defineBoot(({ router }) => {
       callback: (args) => {
         const channelId = currentChannelId();
         if (channelId === null) {
-          $q.notify('/cancel: open a channel first.');
+          Notify.create('/cancel: open a channel first.');
           return;
         }
         if (args.length > 0) {
-          $q.notify('/cancel: the amount of parameters exceeds possible input.');
+          Notify.create('/cancel: the amount of parameters exceeds possible input.');
           return;
         }
 
@@ -164,7 +184,7 @@ export default defineBoot(({ router }) => {
         const label = channel ? `#${channel.name}` : 'this channel';
         const isAdmin = channel?.isAdmin ?? false;
 
-        $q.dialog({
+        Dialog.create({
           title: isAdmin ? `Delete ${label}?` : `Leave ${label}?`,
           message: isAdmin
             ? 'You are the admin, so leaving deletes the channel for everyone.'
@@ -176,12 +196,12 @@ export default defineBoot(({ router }) => {
             .leave(channelId)
             .then(async () => {
               await router.push('/chat');
-              $q.notify({
+              Notify.create({
                 type: 'positive',
                 message: isAdmin ? `Channel ${label} closed.` : `Left ${label}.`,
               });
             })
-            .catch((e: unknown) => $q.notify({ type: 'negative', message: errorMessage(e) }));
+            .catch((e: unknown) => Notify.create({ type: 'negative', message: errorMessage(e) }));
         });
       },
     },

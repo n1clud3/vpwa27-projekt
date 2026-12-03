@@ -34,8 +34,9 @@ import Message from '@/components/Message.vue';
 import { api, ApiError, errorMessage } from '@/api/client';
 import { useQuasar } from 'quasar';
 import { useRoute, useRouter } from 'vue-router';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChannelsStore } from '@/stores/channels';
+import { socket } from '@/api/socket';
 
 const auth = useAuthStore();
 const $q = useQuasar();
@@ -45,6 +46,7 @@ const channels = useChannelsStore();
 
 interface ApiMessage {
   id: number;
+  channelId: number;
   content: string;
   createdAt: string;
   sender: { id: number; nickName: string; name: string };
@@ -102,7 +104,10 @@ async function onLoad(index: number, done: (stop?: boolean) => void) {
     );
     if (gen !== generation) return; // the user switched chat while we were loading
 
-    messages.value.unshift(...res.data.messages.map(toMessageData)); // prepend older messages
+    // prepend older messages (skipping any that already arrived live over the socket)
+    const known = new Set(messages.value.map((m) => m.id));
+    const older = res.data.messages.filter((m) => !known.has(m.id)).map(toMessageData);
+    messages.value.unshift(...older);
 
     if (index === 1) {
       // first load: jump to the newest message
@@ -115,7 +120,9 @@ async function onLoad(index: number, done: (stop?: boolean) => void) {
     if (gen !== generation) return;
     if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
       done(true);
-      $q.notify({ type: 'negative', message: 'You cannot open this channel' });
+      // 403: the backend says why (e.g. "You are banned from #name"); 404: the channel is gone
+      const reason = e.status === 403 ? errorMessage(e) : 'This channel no longer exists';
+      $q.notify({ type: 'negative', message: reason });
       await router.push('/chat');
     } else {
       // Transient failure: wait a moment, then let the infinite scroll try again
@@ -136,19 +143,44 @@ function scrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight;
 }
 
+function isNearBottom() {
+  const el = scroller.value;
+  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 150;
+}
+
+/**
+ * Appends a new message unless it is already in the list. The sender gets each of their
+ * messages twice (POST response + socket event, in either order); this keeps just one.
+ */
+async function appendMessage(m: ApiMessage, forceScroll: boolean) {
+  if (messages.value.some((x) => x.id === m.id)) return;
+  const follow = forceScroll || isNearBottom(); // don't yank the view while reading history
+  messages.value.push(toMessageData(m));
+  if (follow) {
+    await nextTick();
+    scrollToBottom();
+  }
+}
+
 async function sendMessage(content: string) {
   try {
     const res = await api<{ data: ApiMessage }>(`/channels/${channelId.value}/messages`, {
       method: 'POST',
       body: { content },
     });
-    messages.value.push(toMessageData(res.data));
-    await nextTick();
-    scrollToBottom();
+    await appendMessage(res.data, true);
   } catch (e) {
     $q.notify({ type: 'negative', message: errorMessage(e) });
   }
 }
+
+// Live messages from other members (sent by the backend in MessagesController.store)
+function onSocketMessage(m: ApiMessage) {
+  if (m.channelId !== channelId.value) return; // another channel; not shown here (yet)
+  void appendMessage(m, false);
+}
+onMounted(() => socket.on('message:new', onSocketMessage));
+onBeforeUnmount(() => socket.off('message:new', onSocketMessage));
 
 // Placeholder until point 4 (commands) is implemented
 function onCommand(name: string) {

@@ -30,6 +30,7 @@ export interface ApiDefinition {
       invite: typeof routes['channels.channels.invite']
       revoke: typeof routes['channels.channels.revoke']
       kick: typeof routes['channels.channels.kick']
+      members: typeof routes['channels.channels.members']
     }
     messages: {
       index: typeof routes['channels.messages.index']
