@@ -49,9 +49,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { api } from '@/api/client';
 import { socket } from '@/api/socket';
-import { useAuthStore } from '@/stores/auth';
-
-type UserStatus = 'online' | 'dnd' | 'offline';
+import { useAuthStore, type UserStatus } from '@/stores/auth';
 
 interface Member {
   id: number;
@@ -60,10 +58,6 @@ interface Member {
   status: UserStatus;
   isAdmin: boolean;
 }
-
-const props = defineProps<{
-  status: UserStatus; // the logged-in user's own status, picked in the header of chat.vue
-}>();
 
 const authStore = useAuthStore();
 const route = useRoute();
@@ -100,12 +94,33 @@ watch(channelId, loadMembers, { immediate: true });
 function onMembersChanged(payload: { channelId: number }) {
   if (payload.channelId === channelId.value) void loadMembers();
 }
-onMounted(() => socket.on('members:changed', onMembersChanged));
-onBeforeUnmount(() => socket.off('members:changed', onMembersChanged));
+// live: a member changed their status (ProfileController.updateStatus)
+function onStatusChanged(payload: { userId: number; status: UserStatus }) {
+  const member = members.value.find((m) => m.id === payload.userId);
+  if (member) member.status = payload.status;
+}
 
-/** Own status comes from the dropdown (not saved on the server yet); others from the server. */
+onMounted(() => {
+  socket.on('members:changed', onMembersChanged);
+  socket.on('status:changed', onStatusChanged);
+});
+onBeforeUnmount(() => {
+  socket.off('members:changed', onMembersChanged);
+  socket.off('status:changed', onStatusChanged);
+});
+
+// while offline we got no live updates, so reload the list when we come back
+watch(
+  () => authStore.user?.status,
+  (status, previous) => {
+    if (previous === 'offline' && status !== 'offline') void loadMembers();
+  },
+);
+
+/** Own status from the auth store (updates instantly); others from the server. */
 function statusOf(member: Member): UserStatus {
-  return member.id === authStore.user?.id ? props.status : member.status;
+  const me = authStore.user;
+  return me && member.id === me.id ? me.status : member.status;
 }
 
 function statusColor(status: UserStatus) {

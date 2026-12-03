@@ -5,7 +5,7 @@
     </div>
 
     <div ref="scroller" class="messages scroll">
-      <q-infinite-scroll :key="channelId" reverse :offset="150" @load="onLoad">
+      <q-infinite-scroll :key="`${channelId}-${reloadCount}`" reverse :offset="150" @load="onLoad">
         <template #loading>
           <div class="row justify-center q-my-md">
             <q-spinner color="primary" size="32px" />
@@ -88,6 +88,20 @@ watch(
   () => {
     generation++;
     messages.value = [];
+  },
+);
+
+// Back from offline: we missed the live messages meanwhile, so load the chat again from scratch.
+// Changing reloadCount changes the infinite scroll's key, so Vue recreates it and it loads again.
+const reloadCount = ref(0);
+watch(
+  () => auth.user?.status,
+  (status, previous) => {
+    if (previous === 'offline' && status !== 'offline') {
+      generation++;
+      messages.value = [];
+      reloadCount.value++;
+    }
   },
 );
 

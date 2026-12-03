@@ -18,7 +18,7 @@ export const signupValidator = vine.create({
     .minLength(3)
     .maxLength(30)
     .regex(/^[a-zA-Z0-9_]+$/)
-        .unique(async (db, value) => {
+    .unique(async (db, value) => {
       const row = await db
         .from('users')
         .whereRaw('lower(nick_name) = ?', [value.toLowerCase()])
@@ -37,4 +37,11 @@ export const signupValidator = vine.create({
 export const loginValidator = vine.create({
   email: email(),
   password: vine.string(),
+})
+
+/**
+ * Validator for PUT /account/status (the status picked in the profile menu)
+ */
+export const statusValidator = vine.create({
+  status: vine.enum(['online', 'dnd', 'offline'] as const),
 })

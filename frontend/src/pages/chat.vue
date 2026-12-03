@@ -91,7 +91,7 @@
 
     <!-- Right Drawer: Chat Users Component -->
     <q-drawer v-model="ui.membersPanelOpen" side="right" bordered :width="240">
-      <user-list :status="userStatus" />
+      <user-list />
     </q-drawer>
 
     <q-page-container>
@@ -105,7 +105,9 @@ import ChannelList from '@/components/ChannelList.vue';
 import UserList from '@/components/UserList.vue';
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { useAuthStore } from '../stores/auth';
+import { Notify } from 'quasar';
+import { useAuthStore, type UserStatus } from '../stores/auth';
+import { errorMessage } from '@/api/client';
 import { useUiStore } from '@/stores/ui';
 import { useNotificationsStore } from '@/stores/notifications';
 
@@ -125,9 +127,15 @@ const toggleUserDrawer = () => {
 const router = useRouter();
 const authStore = useAuthStore();
 
-// Status definitions
-export type UserStatus = 'online' | 'dnd' | 'offline';
-const userStatus = ref<UserStatus>('online');
+// The status lives on the server (auth.user.status); picking one in the dropdown saves it.
+const userStatus = computed<UserStatus>({
+  get: () => authStore.user?.status ?? 'online',
+  set: (status) => {
+    authStore.setStatus(status).catch((e: unknown) => {
+      Notify.create({ type: 'negative', message: errorMessage(e) });
+    });
+  },
+});
 
 const statusOptions = [
   { label: 'Online', value: 'online', color: 'positive' },

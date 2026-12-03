@@ -8,5 +8,6 @@ export interface Notification {
   content: string; // (part of) the message, or the reason text
   mentionsMe: boolean;
   timestamp: string; // ISO date
-  read: boolean;
+  read: boolean; // false = new (bold in the history) until the history page is opened
+  silent: boolean; // arrived in Do Not Disturb: in the history, but not counted on the bell
 }

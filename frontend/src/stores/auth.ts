@@ -2,13 +2,15 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api, ApiError, TOKEN_KEY } from '@/api/client';
 
+export type UserStatus = 'online' | 'dnd' | 'offline';
+
 export interface AuthUser {
   id: number;
   firstName: string;
   lastName: string;
   nickName: string;
   email: string;
-  status: 'online' | 'dnd' | 'offline';
+  status: UserStatus;
   initials: string;
 }
 
@@ -70,6 +72,15 @@ export const useAuthStore = defineStore('auth', () => {
     clearSession();
   }
 
+  /** Saves the status on the server (PUT /account/status); the server tells the other members. */
+  async function setStatus(status: UserStatus) {
+    const res = await api<{ data: AuthUser }>('/account/status', {
+      method: 'PUT',
+      body: { status },
+    });
+    user.value = res.data;
+  }
+
   /** Runs once: if a saved token exists, asks the backend who it belongs to. */
   function restoreSession(): Promise<void> {
     if (!restored) {
@@ -95,6 +106,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     logout,
+    setStatus,
     restoreSession,
   };
 });

@@ -15,7 +15,8 @@ export const useNotificationsStore = defineStore('notifications', () => {
   const auth = useAuthStore();
   const list = ref<Notification[]>([]); // newest first
 
-  const unreadCount = computed(() => list.value.filter((n) => !n.read).length);
+  // the number on the bell: new entries, except the ones that arrived in Do Not Disturb
+  const unreadCount = computed(() => list.value.filter((n) => !n.read && !n.silent).length);
 
   const storageKey = (userId: number) => `hejju_notifications_${userId}`;
 
@@ -50,7 +51,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     { deep: true },
   );
 
-  function add(entry: Omit<Notification, 'id' | 'read' | 'timestamp'>) {
+  function add(entry: Omit<Notification, 'id' | 'read' | 'silent' | 'timestamp'>) {
     const content =
       entry.content.length > PREVIEW_LENGTH
         ? `${entry.content.slice(0, PREVIEW_LENGTH)}…`
@@ -62,6 +63,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       timestamp: new Date().toISOString(),
       read: false,
+      silent: auth.user?.status === 'dnd',
     });
     if (list.value.length > MAX_ENTRIES) list.value.length = MAX_ENTRIES;
   }

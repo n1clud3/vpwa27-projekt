@@ -50,6 +50,11 @@ app.ready(() => {
     // a room per user, so we can reach all of their tabs
     await socket.join(userRoom(userId))
 
+    // offline = no messages are delivered, so stay out of the channel rooms
+    // (ProfileController.updateStatus puts the sockets back when the user goes online)
+    const user = await User.find(userId)
+    if (!user || user.status === 'offline') return
+
     // a room per channel the user is a member of
     const memberships = await ChannelMember.query().where('user_id', userId)
     await socket.join(memberships.map((m) => channelRoom(m.channelId)))

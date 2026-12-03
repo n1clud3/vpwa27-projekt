@@ -1,7 +1,7 @@
 import { defineBoot } from '#q-app';
 import { watch } from 'vue';
 import { AppVisibility, Notify } from 'quasar';
-import { useAuthStore } from '@/stores/auth';
+import { useAuthStore, type UserStatus } from '@/stores/auth';
 import { useChannelsStore, type ChannelInvite } from '@/stores/channels';
 import { useNotificationsStore } from '@/stores/notifications';
 import { connectSocket, disconnectSocket, socket } from '@/api/socket';
@@ -41,6 +41,15 @@ export default defineBoot(({ router }) => {
     return Number.isInteger(id) && id > 0 ? id : null;
   }
 
+  /**
+   * Pop-up alert. Skipped in Do Not Disturb: the event is still saved in the notification
+   * history (like Slack / Discord, you can look later), it just doesn't interrupt you.
+   */
+  function popup(type: 'warning' | 'info', message: string) {
+    if (auth.user?.status === 'dnd') return;
+    Notify.create({ type, message });
+  }
+
   // Keeps the socket in sync with the login state: connected while logged in, closed after logout.
   watch(
     () => auth.token,
@@ -51,6 +60,20 @@ export default defineBoot(({ router }) => {
     { immediate: true }, // also runs once at startup, for a token saved from an earlier visit
   );
 
+  // Our status changed in another tab: update this one too.
+  socket.on('status:changed', (event: { userId: number; status: UserStatus }) => {
+    if (auth.user && event.userId === auth.user.id) auth.user.status = event.status;
+  });
+
+  // Back from offline: we missed every live event meanwhile, so reload the channel list
+  // (new invites, channels we were removed from). The open chat and member list reload themselves.
+  watch(
+    () => auth.user?.status,
+    (status, previous) => {
+      if (previous === 'offline' && status !== 'offline') void channels.fetch();
+    },
+  );
+
   // We lost access to a channel (kick / ban / revoke / deleted): drop it, leave it if open, say why.
   socket.on('channel:removed', (event: ChannelRemoved) => {
     if (event.byUserId !== undefined && event.byUserId === auth.user?.id) return; // we deleted it ourselves
@@ -59,7 +82,7 @@ export default defineBoot(({ router }) => {
     if (openChannelId() === event.channelId) void router.push('/chat');
 
     const text = REASON_TEXT[event.reason](event.name);
-    Notify.create({ type: 'warning', message: text });
+    popup('warning', text);
     notifications.add({
       kind: 'removed',
       channelId: event.channelId,
@@ -75,7 +98,7 @@ export default defineBoot(({ router }) => {
     channels.receiveInvite(invite);
 
     const text = `@${invite.invitedBy} invited you to #${invite.channel.name}`;
-    Notify.create({ type: 'info', message: text });
+    popup('info', text);
     notifications.add({
       kind: 'invite',
       channelId: invite.channel.id,

@@ -41,3 +41,16 @@ export function leaveChannelRoom(userId: number, channelId: number) {
 export function closeChannelRoom(channelId: number) {
   io?.in(channelRoom(channelId)).socketsLeave(channelRoom(channelId))
 }
+
+/**
+ * Sends an event to several channels at once, plus the user's own tabs.
+ * A socket that is in more than one of these rooms still gets it only once.
+ */
+export function emitToChannelsAndUser(
+  channelIds: number[],
+  userId: number,
+  event: string,
+  payload: unknown
+) {
+  io?.to([...channelIds.map(channelRoom), userRoom(userId)]).emit(event, payload)
+}

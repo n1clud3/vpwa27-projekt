@@ -48,7 +48,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { date } from 'quasar';
 import { useChannelsStore } from '@/stores/channels';
@@ -59,10 +59,18 @@ const router = useRouter();
 const channels = useChannelsStore();
 const notifications = useNotificationsStore();
 
-// Opening the page counts as seeing them (clears the badge on the bell).
+// Having the page open counts as seeing them (clears the badge on the bell).
 // The ids that were unread are remembered first, so they stay bold while the page is open.
-const newIds = new Set(notifications.list.filter((n) => !n.read).map((n) => n.id));
-onMounted(() => notifications.markAllRead());
+const newIds = ref(new Set<string>());
+
+function markSeen() {
+  for (const n of notifications.list) if (!n.read) newIds.value.add(n.id);
+  notifications.markAllRead();
+}
+
+onMounted(markSeen);
+// entries that arrive while the page is open (new ones are added at the top) are seen right away
+watch(() => notifications.list[0]?.id, markSeen);
 
 function icon(n: Notification) {
   if (n.kind === 'removed') return { name: 'block', color: 'negative' };
