@@ -2,7 +2,7 @@
   <q-page class="flex flex-center">
     <div class="q-pa-md" style="width: 100%; max-width: 400px">
       <q-avatar size="90px" class="q-mb-sm shadow-2 block q-mx-auto">
-        <img src="../../assets/hejju_logo.jpg" alt="Hejju Logo" style="object-fit: cover" />
+        <img src="../../assets/logo.png" alt="Hejju Logo" style="object-fit: cover" />
       </q-avatar>
 
       <q-card>
