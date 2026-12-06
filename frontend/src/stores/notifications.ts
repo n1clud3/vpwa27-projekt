@@ -57,15 +57,17 @@ export const useNotificationsStore = defineStore('notifications', () => {
         ? `${entry.content.slice(0, PREVIEW_LENGTH)}…`
         : entry.content;
 
-    list.value.unshift({
+    const created: Notification = {
       ...entry,
       content,
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       timestamp: new Date().toISOString(),
       read: false,
       silent: auth.user?.status === 'dnd',
-    });
+    };
+    list.value.unshift(created);
     if (list.value.length > MAX_ENTRIES) list.value.length = MAX_ENTRIES;
+    return created;
   }
 
   function markAllRead() {

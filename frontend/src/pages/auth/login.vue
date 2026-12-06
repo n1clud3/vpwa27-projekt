@@ -46,6 +46,7 @@ import { useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import { useAuthStore } from '../../stores/auth';
 import { errorMessage } from '../../api/client';
+import { requestSystemPermission } from '../../utils/systemNotifications';
 
 const $q = useQuasar();
 const router = useRouter();
@@ -57,6 +58,7 @@ const loading = ref(false);
 
 async function handleLogin() {
   if (inputEmail.value.trim() === '' || inputPassword.value === '') return;
+  void requestSystemPermission();
 
   loading.value = true;
   try {

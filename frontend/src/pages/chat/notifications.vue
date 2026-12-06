@@ -14,6 +14,19 @@
       />
     </div>
 
+    <q-banner v-if="systemPermission === 'default'" dense rounded class="bg-blue-1 q-mb-sm">
+      <template #avatar><q-icon name="notifications_active" color="primary" /></template>
+      Get notified about new messages while Hejju is in the background.
+      <template #action>
+        <q-btn flat dense color="primary" label="Enable" @click="requestSystemPermission()" />
+      </template>
+    </q-banner>
+    <q-banner v-else-if="systemPermission === 'denied'" dense rounded class="bg-grey-2 q-mb-sm">
+      <template #avatar><q-icon name="notifications_off" color="grey-7" /></template>
+      Desktop notifications are blocked. Allow them in your browser's site settings to get notified
+      while Hejju is in the background.
+    </q-banner>
+
     <div v-if="notifications.list.length === 0" class="text-grey-6 q-mt-lg text-center">
       No notifications yet.
     </div>
@@ -54,6 +67,7 @@ import { date } from 'quasar';
 import { useChannelsStore } from '@/stores/channels';
 import { useNotificationsStore } from '@/stores/notifications';
 import type { Notification } from '@/types/notifications';
+import { requestSystemPermission, systemPermission } from '@/utils/systemNotifications';
 
 const router = useRouter();
 const channels = useChannelsStore();

@@ -5,6 +5,7 @@ import { useAuthStore, type UserStatus } from '@/stores/auth';
 import { useChannelsStore, type ChannelInvite } from '@/stores/channels';
 import { useNotificationsStore } from '@/stores/notifications';
 import { connectSocket, disconnectSocket, socket } from '@/api/socket';
+import { listenForServiceWorkerClicks, showSystemNotification } from '@/utils/systemNotifications';
 
 type RemovalReason = 'kicked' | 'banned' | 'revoked' | 'deleted';
 
@@ -41,13 +42,39 @@ export default defineBoot(({ router }) => {
     return Number.isInteger(id) && id > 0 ? id : null;
   }
 
+  function openRoute(route: string) {
+    void router.push(route);
+  }
+  listenForServiceWorkerClicks(openRoute);
+
   /**
-   * Pop-up alert. Skipped in Do Not Disturb: the event is still saved in the notification
-   * history (like Slack / Discord, you can look later), it just doesn't interrupt you.
+   * Pop-up alert: an in-page toast while the app is on screen, an OS notification while it is
+   * in the background (falls back to the toast if OS notifications are not allowed).
+   * Skipped in Do Not Disturb: the event is still saved in the notification history
+   * (like Slack / Discord, you can look later), it just doesn't interrupt you.
    */
-  function popup(type: 'warning' | 'info', message: string) {
+  function notifyUser(a: {
+    title: string;
+    body: string;
+    tag: string; // same tag = replaces the previous OS notification instead of stacking
+    route: string | null; // where clicking it goes (null = nowhere)
+    color: string;
+    icon: string;
+  }) {
     if (auth.user?.status === 'dnd') return;
-    Notify.create({ type, message });
+
+    if (!AppVisibility.appVisible && showSystemNotification(a, openRoute)) return;
+
+    const route = a.route;
+    Notify.create({
+      message: a.title,
+      caption: a.body,
+      color: a.color,
+      icon: a.icon,
+      actions: route
+        ? [{ label: 'Open', color: 'white', handler: () => openRoute(route) }]
+        : [{ icon: 'close', color: 'white', round: true }],
+    });
   }
 
   // Keeps the socket in sync with the login state: connected while logged in, closed after logout.
@@ -82,7 +109,14 @@ export default defineBoot(({ router }) => {
     if (openChannelId() === event.channelId) void router.push('/chat');
 
     const text = REASON_TEXT[event.reason](event.name);
-    popup('warning', text);
+    notifyUser({
+      title: `#${event.name}`,
+      body: text,
+      tag: `removed-${event.channelId}`,
+      route: null,
+      color: 'negative',
+      icon: 'block',
+    });
     notifications.add({
       kind: 'removed',
       channelId: event.channelId,
@@ -98,7 +132,14 @@ export default defineBoot(({ router }) => {
     channels.receiveInvite(invite);
 
     const text = `@${invite.invitedBy} invited you to #${invite.channel.name}`;
-    popup('info', text);
+    notifyUser({
+      title: 'Channel invite',
+      body: text,
+      tag: `invite-${invite.channel.id}`,
+      route: '/chat', // invites are shown in the channel list
+      color: 'teal',
+      icon: 'mail',
+    });
     notifications.add({
       kind: 'invite',
       channelId: invite.channel.id,
@@ -109,20 +150,30 @@ export default defineBoot(({ router }) => {
     });
   });
 
-  // New message: goes into the notification history, unless we are looking at it right now
-  // (that channel is open and the app is visible) or we sent it ourselves.
+  // New message: pops up and goes into the notification history, unless we are looking at it
+  // right now (that channel is open and the app is visible) or we sent it ourselves.
   socket.on('message:new', (m: NewMessage) => {
     const me = auth.user?.id;
     if (me === undefined || m.sender.id === me) return;
     if (openChannelId() === m.channelId && AppVisibility.appVisible) return;
 
-    notifications.add({
+    const channelName = channels.byId(m.channelId)?.name ?? `channel ${m.channelId}`;
+    const mentionsMe = m.mentionedUserIds.includes(me);
+    const entry = notifications.add({
       kind: 'message',
       channelId: m.channelId,
-      channelName: channels.byId(m.channelId)?.name ?? `channel ${m.channelId}`,
+      channelName,
       fromUser: m.sender.nickName,
       content: m.content,
-      mentionsMe: m.mentionedUserIds.includes(me),
+      mentionsMe,
+    });
+    notifyUser({
+      title: `@${m.sender.nickName} in #${channelName}`,
+      body: entry.content, // already shortened to a preview
+      tag: `channel-${m.channelId}`,
+      route: `/chat/${m.channelId}`,
+      color: mentionsMe ? 'amber-9' : 'primary',
+      icon: mentionsMe ? 'alternate_email' : 'chat',
     });
   });
 });

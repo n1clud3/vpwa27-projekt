@@ -94,6 +94,7 @@ import { useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import { useAuthStore } from '../../stores/auth';
 import { errorMessage } from '../../api/client';
+import { requestSystemPermission } from '../../utils/systemNotifications';
 
 const $q = useQuasar();
 const router = useRouter();
@@ -112,6 +113,7 @@ async function handleRegister() {
     $q.notify({ type: 'negative', message: 'Passwords do not match' });
     return;
   }
+  void requestSystemPermission();
 
   loading.value = true;
   try {
