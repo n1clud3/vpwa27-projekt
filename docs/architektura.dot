@@ -1,0 +1,46 @@
+digraph Architektura {
+  graph [rankdir=TB, fontname="DejaVu Sans", fontsize=13, nodesep=0.22, ranksep=0.45, newrank=true, splines=spline, pad=0.2];
+  node  [shape=box, style="rounded,filled", fillcolor=white, fontname="DejaVu Sans", fontsize=11, margin="0.12,0.06", color="#333333"];
+  edge  [fontname="DejaVu Sans", fontsize=10, color="#333333", arrowsize=0.7];
+
+  subgraph cluster_client {
+    label=<<b>Klient – Quasar PWA (prehliadač)</b>>; style="rounded,filled"; fillcolor="#fdf0fb"; color="#c77dc0";
+    UI     [label=<<b>Stránky a komponenty</b><br/>ChannelList, Message,<br/>InputBar, UserList>];
+    Stores [label=<<b>Pinia stores</b><br/>auth · channels · commands<br/>notifications · typing<br/><b>Parser príkazov</b><br/>/join /invite /revoke /kick<br/>/quit /cancel /list>];
+    Rest   [label=<<b>REST klient</b><br/>api/client.ts>];
+    SockC  [label=<<b>Socket.IO klient</b><br/>api/socket.ts<br/>boot/socket.ts>];
+    SW     [label=<<b>Service worker</b><br/>+ manifest<br/>inštalácia, notifikácie>];
+  }
+
+  subgraph cluster_server {
+    label=<<b>Server – AdonisJS (port 3333)</b>>; style="rounded,filled"; fillcolor="#eefaf8"; color="#4fb8a8";
+    MW    [label=<<b>Middleware</b><br/>auth (access tokens)<br/>force JSON>];
+    Ctrl  [label=<<b>Controllers</b><br/>+ VineJS validátory<br/>NewAccount, AccessTokens,<br/>Profile, Channels, Messages>];
+    WS    [label=<<b>Socket.IO server</b><br/>start/ws.ts<br/>services/ws.ts<br/>miestnosti<br/>user:id, channel:id>];
+    Clean [label=<<b>channel_cleanup</b><br/>kanály neaktívne<br/>30 dní>];
+    ORM   [label=<<b>Lucid modely</b><br/>User, Channel,<br/>ChannelMember, Message,<br/>Mention, Invite, Kick, Ban>];
+  }
+
+  DB [shape=cylinder, style=filled, fillcolor="#eef3fb", label=<<b>PostgreSQL</b>>];
+
+  UI -> Stores [dir=both];
+  Stores -> Rest;
+  Stores -> SockC [dir=back, label=" udalosti", minlen=2];
+  SockC -> SW [label="app nie je\nvisible"];
+
+  Rest -> MW [label="HTTP REST / JSON\n/api/v1, Bearer token"];
+  SockC -> WS [dir=both, label="Socket.IO\n→ typing\n← message:new,\ntyping, invite:new,\nchannel:removed,\nmembers:changed,\nstatus:changed"];
+
+  MW -> Ctrl;
+  Ctrl -> WS [style=dashed, label=" emit udalostí"];
+  Ctrl -> Clean;
+  WS -> Clean [style=dashed, dir=back, label="channel:removed", constraint=false];
+  Ctrl -> ORM;
+  Clean -> ORM;
+  WS -> ORM [label="overenie tokenu,\nčlenstvá"];
+  ORM -> DB [label="SQL (migrácie)"];
+
+  {rank=same; Rest; MW;}
+  {rank=same; SockC; WS; Clean;}
+  SockC -> WS -> Clean [style=invis];
+}

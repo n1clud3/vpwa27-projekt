@@ -5,8 +5,10 @@ Semestral project for the Development of Progressive Web Applications course at 
 ## Documentation
 
 [Logical data model](/docs/logicky_datovy_model.jpg)
+[Application architecture](/docs/architektura.png)
+[Documentation (Slovak)](/docs/VPWA%20–%20Semestrálny%20projekt%20-%20Hejju.pdf)
 
-## Team members
+## Developers
 
 - Mykola Malovanyi (135238) <xmalovanyi@stuba.sk>
 - Jakub Hidvégi (133723) <xhidvegij@stuba.sk>
