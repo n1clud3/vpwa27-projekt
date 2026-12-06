@@ -1,6 +1,5 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import db from '@adonisjs/lucid/services/db'
-import { DateTime } from 'luxon'
 import Channel from '#models/channel'
 import ChannelMember from '#models/channel_member'
 import Invite from '#models/invite'
@@ -19,6 +18,7 @@ import {
   joinChannelRoom,
   leaveChannelRoom,
 } from '#services/ws'
+import { deleteInactiveChannels } from '#services/channel_cleanup'
 
 /** Kicks from different members needed to ban a user from a public channel. */
 const KICKS_TO_BAN = 3
@@ -36,6 +36,7 @@ function membersChanged(channelId: number) {
   emitToChannel(channelId, 'members:changed', { channelId })
 }
 
+// 'expired' is sent by deleteInactiveChannels (services/channel_cleanup.ts)
 type RemovalReason = 'kicked' | 'banned' | 'revoked' | 'deleted'
 
 /** Tells one user they lost access to a channel, and why (shown as a notification). */
@@ -70,12 +71,7 @@ export default class ChannelsController {
   /** Get channels */
   async index({ auth, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
-
-    // remove channels which were inactive for 30 days
-    await db
-      .from('channels')
-      .where('last_activity', '<', DateTime.now().minus({ days: 30 }).toSQL()!)
-      .delete()
+    await deleteInactiveChannels()
 
     const channels = await user
       .related('channels')
@@ -126,6 +122,7 @@ export default class ChannelsController {
 
   async create({ auth, request, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
+    await deleteInactiveChannels() // before the unique-name check, so an expired name is free
     const { name, isPrivate } = await request.validateUsing(createChannelValidator)
 
     const channel = await db.transaction(async (trx) => {
@@ -222,6 +219,7 @@ export default class ChannelsController {
   async join({ auth, request, response, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
     const { name, isPrivate } = await request.validateUsing(joinChannelValidator)
+    await deleteInactiveChannels() // an expired channel's name gets a fresh channel
 
     const channel = await Channel.query().whereRaw('lower(name) = ?', [name.toLowerCase()]).first()
 
@@ -247,12 +245,6 @@ export default class ChannelsController {
       .first()
     if (existing) return serialize(toDto(channel, user.id))
 
-    if (channel.isPrivate) {
-      return response.forbidden({
-        errors: [{ message: 'This channel is private, you need an invite' }],
-      })
-    }
-
     const banned = await Ban.query()
       .where('channel_id', channel.id)
       .where('banned_user_id', user.id)
@@ -261,7 +253,27 @@ export default class ChannelsController {
       return response.forbidden({ errors: [{ message: 'You are banned from this channel' }] })
     }
 
-    await ChannelMember.create({ channelId: channel.id, userId: user.id })
+    // a pending invite counts as accepted when the user /joins the channel
+    const pendingInvite = await Invite.query()
+      .where('channel_id', channel.id)
+      .where('invited_user_id', user.id)
+      .where('status', 'pending')
+      .first()
+
+    if (channel.isPrivate && !pendingInvite) {
+      return response.forbidden({
+        errors: [{ message: 'This channel is private, you need an invite' }],
+      })
+    }
+
+    await db.transaction(async (trx) => {
+      if (pendingInvite) {
+        pendingInvite.useTransaction(trx)
+        pendingInvite.status = 'accepted'
+        await pendingInvite.save()
+      }
+      await ChannelMember.create({ channelId: channel.id, userId: user.id }, { client: trx })
+    })
     joinChannelRoom(user.id, channel.id)
     membersChanged(channel.id)
     return serialize(toDto(channel, user.id))

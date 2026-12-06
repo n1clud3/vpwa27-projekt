@@ -14,18 +14,23 @@ const PREVIEW_LENGTH = 140; // "part of the message"
 export const useNotificationsStore = defineStore('notifications', () => {
   const auth = useAuthStore();
   const list = ref<Notification[]>([]); // newest first
+  // setting: notify only about messages addressed to me (@nickname); saved per user in this browser
+  const mentionsOnly = ref(false);
 
   // the number on the bell: new entries, except the ones that arrived in Do Not Disturb
   const unreadCount = computed(() => list.value.filter((n) => !n.read && !n.silent).length);
 
   const storageKey = (userId: number) => `hejju_notifications_${userId}`;
+  const mentionsOnlyKey = (userId: number) => `hejju_notify_mentions_only_${userId}`;
 
   // load the logged-in user's history (and empty it on logout / user switch)
   watch(
     () => auth.user?.id,
     (userId) => {
       list.value = [];
+      mentionsOnly.value = false;
       if (userId === undefined) return;
+      mentionsOnly.value = localStorage.getItem(mentionsOnlyKey(userId)) === 'true';
       try {
         const saved = localStorage.getItem(storageKey(userId));
         if (saved) list.value = JSON.parse(saved) as Notification[];
@@ -50,6 +55,11 @@ export const useNotificationsStore = defineStore('notifications', () => {
     },
     { deep: true },
   );
+
+  watch(mentionsOnly, (value) => {
+    const userId = auth.user?.id;
+    if (userId !== undefined) localStorage.setItem(mentionsOnlyKey(userId), String(value));
+  });
 
   function add(entry: Omit<Notification, 'id' | 'read' | 'silent' | 'timestamp'>) {
     const content =
@@ -78,5 +88,5 @@ export const useNotificationsStore = defineStore('notifications', () => {
     list.value = [];
   }
 
-  return { list, unreadCount, add, markAllRead, clear };
+  return { list, mentionsOnly, unreadCount, add, markAllRead, clear };
 });

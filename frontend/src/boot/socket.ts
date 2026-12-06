@@ -4,10 +4,11 @@ import { AppVisibility, Notify } from 'quasar';
 import { useAuthStore, type UserStatus } from '@/stores/auth';
 import { useChannelsStore, type ChannelInvite } from '@/stores/channels';
 import { useNotificationsStore } from '@/stores/notifications';
+import { useTypingStore, type TypingEvent } from '@/stores/typing';
 import { connectSocket, disconnectSocket, socket } from '@/api/socket';
 import { listenForServiceWorkerClicks, showSystemNotification } from '@/utils/systemNotifications';
 
-type RemovalReason = 'kicked' | 'banned' | 'revoked' | 'deleted';
+type RemovalReason = 'kicked' | 'banned' | 'revoked' | 'deleted' | 'expired';
 
 interface ChannelRemoved {
   channelId: number;
@@ -30,12 +31,14 @@ const REASON_TEXT: Record<RemovalReason, (name: string) => string> = {
   banned: (name) => `You were banned from #${name}`,
   revoked: (name) => `Your access to #${name} was revoked`,
   deleted: (name) => `#${name} was deleted by its admin`,
+  expired: (name) => `#${name} was removed after 30 days without new messages`,
 };
 
 export default defineBoot(({ router }) => {
   const auth = useAuthStore();
   const channels = useChannelsStore();
   const notifications = useNotificationsStore();
+  const typing = useTypingStore();
 
   function openChannelId(): number | null {
     const id = Number((router.currentRoute.value.params as { id?: string }).id);
@@ -81,6 +84,7 @@ export default defineBoot(({ router }) => {
   watch(
     () => auth.token,
     (token) => {
+      typing.$reset(); // drafts belong to the previous connection
       if (token) connectSocket(token);
       else disconnectSocket();
     },
@@ -106,6 +110,7 @@ export default defineBoot(({ router }) => {
     if (event.byUserId !== undefined && event.byUserId === auth.user?.id) return; // we deleted it ourselves
 
     channels.forget(event.channelId);
+    typing.forgetChannel(event.channelId);
     if (openChannelId() === event.channelId) void router.push('/chat');
 
     const text = REASON_TEXT[event.reason](event.name);
@@ -150,15 +155,32 @@ export default defineBoot(({ router }) => {
     });
   });
 
-  // New message: pops up and goes into the notification history, unless we are looking at it
-  // right now (that channel is open and the app is visible) or we sent it ourselves.
+  // Someone's unsent text changed (or they stopped typing): shown by InputBar.vue.
+  socket.on('typing', (e: TypingEvent) => {
+    if (e.userId === auth.user?.id) return; // our own other tabs
+    typing.update(e);
+  });
+
+  /**
+   * New message. Rules:
+   *  - our own messages, and the "only messages addressed to me" setting, skip it entirely
+   *  - app visible: no pop-up (the assignment: notify only when the app is not visible);
+   *    it still goes into the history (bell badge), unless that channel is open right now
+   *  - app in the background: OS notification with the sender and part of the message
+   */
   socket.on('message:new', (m: NewMessage) => {
+    typing.remove(m.channelId, m.sender.id); // the draft became this message
+
     const me = auth.user?.id;
     if (me === undefined || m.sender.id === me) return;
-    if (openChannelId() === m.channelId && AppVisibility.appVisible) return;
+
+    const mentionsMe = m.mentionedUserIds.includes(me);
+    if (notifications.mentionsOnly && !mentionsMe) return;
+
+    const visible = AppVisibility.appVisible;
+    if (visible && openChannelId() === m.channelId) return; // we are reading it right now
 
     const channelName = channels.byId(m.channelId)?.name ?? `channel ${m.channelId}`;
-    const mentionsMe = m.mentionedUserIds.includes(me);
     const entry = notifications.add({
       kind: 'message',
       channelId: m.channelId,
@@ -167,6 +189,7 @@ export default defineBoot(({ router }) => {
       content: m.content,
       mentionsMe,
     });
+    if (visible) return;
     notifyUser({
       title: `@${m.sender.nickName} in #${channelName}`,
       body: entry.content, // already shortened to a preview

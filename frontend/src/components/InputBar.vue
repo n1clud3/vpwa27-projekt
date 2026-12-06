@@ -1,29 +1,36 @@
 <template>
-  <template v-if="IS_TYPING_DEMO">
-    <!-- Typing indicator -->
-    <div
-      class="cursor-pointer typing-indicator q-px-md q-py-xs text-caption text-grey-7"
-      @click="showTypingModal = true"
-    >
-      <q-icon name="more_horiz" size="xs" class="q-mr-xs" />
-      <span class="text-primary text-weight-medium"> @{{ typingUser.username }} </span>
-      is typing ...
-    </div>
+  <!-- Status bar: who is typing in this channel. Click a nickname to watch their draft live. -->
+  <div v-if="typers.length > 0" class="typing-indicator q-px-md q-py-xs text-caption text-grey-7">
+    <q-icon name="more_horiz" size="xs" class="q-mr-xs" />
+    <template v-for="(t, i) in shownTypers" :key="t.userId">
+      <span v-if="i > 0">{{ i === shownTypers.length - 1 && extraTypers === 0 ? ' and ' : ', ' }}</span>
+      <span
+        class="cursor-pointer text-primary text-weight-medium"
+        @click="watching = { userId: t.userId, nickName: t.nickName }"
+      >
+        @{{ t.nickName }}
+        <q-tooltip>See what they are typing</q-tooltip>
+      </span>
+    </template>
+    <span v-if="extraTypers > 0"> and {{ extraTypers }} more</span>
+    {{ typers.length === 1 ? 'is typing…' : 'are typing…' }}
+  </div>
 
-    <!-- Realtime draft modal -->
-    <q-dialog v-model="showTypingModal">
-      <q-card style="min-width: 350px; max-width: 90vw">
-        <q-card-section class="row items-center q-pb-none">
-          <div class="text-h6">{{ typingUser.name }} is typing</div>
-          <q-space />
-          <q-btn icon="close" flat round dense v-close-popup />
-        </q-card-section>
-        <q-card-section>
-          <message :username="typingUser.username" :content="typingUser.draft" />
-        </q-card-section>
-      </q-card>
-    </q-dialog>
-  </template>
+  <!-- Live draft: every change of their unsent text shows up here -->
+  <q-dialog :model-value="watching !== null" @hide="watching = null">
+    <q-card v-if="watching" style="min-width: 350px; max-width: 90vw">
+      <q-card-section class="row items-center q-pb-none">
+        <div class="text-h6">@{{ watching.nickName }} is typing</div>
+        <q-space />
+        <q-btn icon="close" flat round dense v-close-popup />
+      </q-card-section>
+      <q-card-section>
+        <message v-if="watchedTyper" :username="watching.nickName" :content="watchedTyper.draft" />
+        <div v-else class="text-grey-6">@{{ watching.nickName }} is not typing right now.</div>
+      </q-card-section>
+    </q-card>
+  </q-dialog>
+
   <q-list v-if="isCommand">
     <q-item v-for="command in commands.list" :key="command.name" class="command-entry">
       <span class="text-bold name">/{{ command.name }}</span>
@@ -59,40 +66,19 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, computed, ref } from 'vue';
+import { onBeforeUnmount, computed, ref, watch } from 'vue';
 import { useQuasar } from 'quasar';
 import { useCommandsStore } from '@/stores/commands';
+import { useTypingStore } from '@/stores/typing';
+import { socket } from '@/api/socket';
 import Message from './Message.vue';
 
 const $q = useQuasar();
 
-const IS_TYPING_DEMO = false;
-const showTypingModal = ref(false);
-
-const typingUser = ref({
-  username: 'johndoe',
-  name: 'John Doe',
-  draft: '',
-});
-
-const demoText = 'Hey, are we still meeting tomorrow? I can do 3pm if that works for you.';
-let timer: ReturnType<typeof setInterval> | undefined;
-
-onMounted(() => {
-  if (!IS_TYPING_DEMO) return;
-  let i = 0;
-  typingUser.value.draft = '';
-  timer = setInterval(() => {
-    typingUser.value.draft = demoText.slice(0, ++i);
-    if (i >= demoText.length) i = 0; // loop
-  }, 80);
-});
-
-onBeforeUnmount(() => clearInterval(timer));
-
 const commands = useCommandsStore();
 
-defineProps<{ disable?: boolean }>();
+// channelId: the open channel (null/undefined outside a channel = no typing indicator)
+const props = defineProps<{ disable?: boolean; channelId?: number | null }>();
 
 const emit = defineEmits<{
   (e: 'send', message: string): void;
@@ -122,7 +108,74 @@ function submit() {
     emit('send', value);
   }
   text.value = '';
+  flushDraft(); // others stop seeing "is typing" right away
 }
+
+// ---- other members typing in this channel ----
+
+const typing = useTypingStore();
+const MAX_SHOWN = 3;
+
+const typers = computed(() => (props.channelId ? typing.inChannel(props.channelId) : []));
+const shownTypers = computed(() => typers.value.slice(0, MAX_SHOWN));
+const extraTypers = computed(() => typers.value.length - shownTypers.value.length);
+
+// whose draft is open in the dialog (kept after they stop, to say so)
+const watching = ref<{ userId: number; nickName: string } | null>(null);
+const watchedTyper = computed(() => typers.value.find((t) => t.userId === watching.value?.userId));
+
+// ---- our own draft, sent to the other members (backend: 'typing' in start/ws.ts) ----
+
+const SEND_EVERY_MS = 150; // at most ~7 updates a second while typing
+let sendTimer: ReturnType<typeof setTimeout> | undefined;
+let sentChannel: number | null = null; // where the last draft went
+let sentDraft = ''; // what it was ('' = not typing)
+
+function sendTyping(channelId: number, draft: string) {
+  // not queued while disconnected: an old draft must not arrive after a reconnect
+  if (socket.connected) socket.emit('typing', { channelId, draft });
+}
+
+/** Commands and blank text are not shown to others. */
+function currentDraft() {
+  return isCommand.value || !text.value.trim() ? '' : text.value;
+}
+
+/** Sends the draft now if it changed (and clears it in the channel we just left). */
+function flushDraft() {
+  clearTimeout(sendTimer);
+  sendTimer = undefined;
+
+  const channelId = props.channelId ?? null;
+  const draft = channelId !== null ? currentDraft() : '';
+
+  let previous = sentDraft;
+  if (sentChannel !== channelId) {
+    if (sentChannel !== null && sentDraft) sendTyping(sentChannel, '');
+    previous = '';
+  }
+  if (channelId !== null && draft !== previous) sendTyping(channelId, draft);
+
+  sentChannel = channelId;
+  sentDraft = draft;
+}
+
+watch(text, () => {
+  sendTimer ??= setTimeout(flushDraft, SEND_EVERY_MS);
+});
+
+watch(
+  () => props.channelId,
+  () => {
+    watching.value = null;
+    flushDraft();
+  },
+);
+
+onBeforeUnmount(() => {
+  clearTimeout(sendTimer);
+  if (sentChannel !== null && sentDraft) sendTyping(sentChannel, '');
+});
 </script>
 
 <style lang="scss" scoped>

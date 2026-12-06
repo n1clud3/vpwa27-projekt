@@ -14,6 +14,13 @@
       />
     </div>
 
+    <q-toggle
+      v-model="notifications.mentionsOnly"
+      dense
+      class="q-mb-sm"
+      label="Only notify me about messages addressed to me (@mentions)"
+    />
+
     <q-banner v-if="systemPermission === 'default'" dense rounded class="bg-blue-1 q-mb-sm">
       <template #avatar><q-icon name="notifications_active" color="primary" /></template>
       Get notified about new messages while Hejju is in the background.

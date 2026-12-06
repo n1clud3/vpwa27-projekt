@@ -60,6 +60,8 @@ export const useChannelsStore = defineStore('channels', () => {
     });
     // endpoint is idempotent, so avoid duplicates if already a member
     if (!list.value.some((c) => c.id === res.data.id)) list.value.unshift(res.data);
+    // joining accepts a pending invite to that channel (backend), so drop it here too
+    invites.value = invites.value.filter((i) => i.channel.id !== res.data.id);
     return res.data;
   }
 

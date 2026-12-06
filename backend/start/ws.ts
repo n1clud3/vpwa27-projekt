@@ -46,14 +46,50 @@ app.ready(() => {
 
   io.on('connection', async (socket) => {
     const userId: number = socket.data.userId
+    const user = await User.find(userId)
+    if (!user) return void socket.disconnect()
+
+    /**
+     * Typing: the client sends its unsent text ({ channelId, draft }) on every change,
+     * and an empty draft when it is sent, cleared, or the user switches channel.
+     * It is passed on to the other members of the channel, so they see "Ed is typing"
+     * and can watch the draft live. Only sockets in the channel room may send it:
+     * members who are not offline (non-members and offline users are never in it).
+     */
+    socket.on('typing', (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return
+      const { channelId, draft } = payload as { channelId?: unknown; draft?: unknown }
+      if (typeof channelId !== 'number' || typeof draft !== 'string') return
+
+      const room = channelRoom(channelId)
+      if (!socket.rooms.has(room)) return
+      socket.to(room).emit('typing', {
+        channelId,
+        userId,
+        nickName: user.nickName,
+        draft: draft.slice(0, 2000), // same limit as a message
+      })
+    })
+
+    // closed tab / lost connection: their drafts disappear for everyone
+    socket.on('disconnecting', () => {
+      for (const room of socket.rooms) {
+        if (!room.startsWith('channel:')) continue
+        socket.to(room).emit('typing', {
+          channelId: Number(room.slice('channel:'.length)),
+          userId,
+          nickName: user.nickName,
+          draft: '',
+        })
+      }
+    })
 
     // a room per user, so we can reach all of their tabs
     await socket.join(userRoom(userId))
 
     // offline = no messages are delivered, so stay out of the channel rooms
     // (ProfileController.updateStatus puts the sockets back when the user goes online)
-    const user = await User.find(userId)
-    if (!user || user.status === 'offline') return
+    if (user.status === 'offline') return
 
     // a room per channel the user is a member of
     const memberships = await ChannelMember.query().where('user_id', userId)

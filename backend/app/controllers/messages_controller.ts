@@ -9,6 +9,7 @@ import Message from '#models/message'
 import User from '#models/user'
 import { sendMessageValidator } from '#validators/message'
 import { emitToChannel } from '#services/ws'
+import { deleteInactiveChannels } from '#services/channel_cleanup'
 
 const DEFAULT_LIMIT = 30
 const MAX_LIMIT = 100
@@ -112,6 +113,8 @@ export default class MessagesController {
   /** POST /channels/:id/messages */
   async store({ auth, params, request, response, serialize }: HttpContext) {
     const user = auth.getUserOrFail()
+    // an expired channel must not come back to life through a new message
+    await deleteInactiveChannels()
     const channel = await Channel.findOrFail(params.id)
 
     if (!(await isMember(channel.id, user.id))) {

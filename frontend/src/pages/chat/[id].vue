@@ -23,7 +23,12 @@
       </q-infinite-scroll>
     </div>
 
-    <input-bar class="input-bar" @send="sendMessage" @command="onCommand" />
+    <input-bar
+      class="input-bar"
+      :channel-id="channelId"
+      @send="sendMessage"
+      @command="onCommand"
+    />
   </q-page>
 </template>
 

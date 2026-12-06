@@ -6,7 +6,7 @@ import type { Server } from 'socket.io'
  *
  * Rooms:
  *  - user:<id>    every open tab of one user
- *  - channel:<id> every user who is a member of the channel
+ *  - channel:<id> every user who is a member of the channel (and not offline)
  */
 let io: Server | null = null
 
